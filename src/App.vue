@@ -1,5 +1,5 @@
 <script setup>
-import { ref, computed, onMounted, onUnmounted, watch, nextTick, provide } from 'vue'
+import { ref, computed, onMounted, onUnmounted, watch, nextTick, provide, defineAsyncComponent, h } from 'vue'
 import { parseRepeatedExpense } from './natural-repeat.js'
 import { parseNamedExpenseBlocks } from './named-expense.js'
 import puppyWorried from './assets/puppy-worried.gif'
@@ -17,13 +17,8 @@ import { normalizedDraftType, editedEntryMonth } from './entry-type.js'
 import { classify, parseReceipt, parseEntries, ocrImage } from './parse.js'
 import { localHHMM } from './entry-time.js'
 import { compressReceiptImage } from './receipt-image.js'
-import LedgerPage from './pages/LedgerPage.vue'
 import GlobalToast from './GlobalToast.vue'
 import { notify, clearNotification } from './notifications.js'
-import StatisticsPage from './pages/StatisticsPage.vue'
-import AssetsPage from './pages/AssetsPage.vue'
-import ManagementPage from './pages/ManagementPage.vue'
-import TransactionForm from './TransactionForm.vue'
 import { paymentForDraft } from './payment-rules.js'
 import { selectedImportCard } from './import-payment-scope.js'
 import { detectRegisteredReceiptPayment } from './receipt-payment.js'
@@ -34,15 +29,9 @@ import { monthLedgerMatchesStats } from './month-ledger-consistency.js'
 import { matchesPrepaidHistoryEntry, matchedUnassignedPointIncomeIds } from './prepaid-history.js'
 import { ICON_LIBRARY } from './icon-library.js'
 import { sortOtherLast } from './category-sort.js'
-import MobileChoiceSheet from './MobileChoiceSheet.vue'
 import MobileLoginSheet from './MobileLoginSheet.vue'
 import FamilyFinanceAccess from './FamilyFinanceAccess.vue'
-import FamilyAccountMenu from './FamilyAccountMenu.vue'
-import FamilyMemberWorkspace from './FamilyMemberWorkspace.vue'
 import OriginalKakeiboPages from './OriginalKakeiboPages.vue'
-import EntryInputPage from './EntryInputPage.vue'
-import BottomNavigation from './BottomNavigation.vue'
-import MobileChoiceSegments from './MobileChoiceSegments.vue'
 import { matchesPaymentStatMethod } from './payment-stat-group.js'
 import { sundayFirstOffset, startOfSundayWeek } from './calendar-week.js'
 import { peakTransferDates } from './calendar-transfer-peaks.js'
@@ -52,6 +41,14 @@ import { migrateLegacyReceipts } from './receipt-migration.js'
 import { readDeviceDraft, writeDeviceDraft } from './draft-store.js'
 import { persistFinancialDraftBeforePost } from './draft-submit.js'
 import { readPendingReceiptMarkers, markPendingReceipt, clearPendingReceipt } from './pending-receipts.js'
+
+// The verified member branch owns this workspace; owner and login screens do
+// not need its personal-account controller or management components.
+const FamilyMemberWorkspace = defineAsyncComponent({
+  loader: () => import('./FamilyMemberWorkspace.vue'),
+  delay: 0,
+  loadingComponent: {render: () => h('div', {class: 'empty-state', role: 'status'}, '画面を読み込んでいます…')},
+})
 
 const tab = ref('add')
 // Route the wallet's add-card action to the actual Cards subtab, even when

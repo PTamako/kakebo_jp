@@ -31,7 +31,7 @@ jobs:
           grep -F 'preview_urls = false' wrangler.homeflow-bridge.toml
       - uses: actions/setup-node@v4
         with:
-          node-version: '22'
+          node-version-file: .node-version
       - run: npm ci --no-audit --no-fund
       - name: Verify bill owner and timing isolation
         run: node --test tests/homeflow-bill-reminders.test.mjs tests/homeflow-ledger.test.mjs scripts/homeflow-service-bridge.test.js

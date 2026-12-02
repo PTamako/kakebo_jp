@@ -20,7 +20,11 @@ test('NAV non-trading days are recorded and status UI shows absent jobs',()=>{
   assert.match(ui,/status:'missing'/)
   assert.match(ui,/実行記録なし/)
 })
-test('mobile browser checks are required for API changes',()=>{
+test('required mobile browser checks run for API, tooling and documentation changes',()=>{
   const yaml=source('.github/workflows/mobile-e2e.yml')
-  assert.match(yaml,/functions\/api\/\*\*/)
+  const triggers=yaml.slice(yaml.indexOf('\non:')+1,yaml.indexOf('\nconcurrency:'))
+  assert.match(triggers,/push:\s*\n\s*branches: \[main\]/)
+  assert.match(triggers,/pull_request:\s*\n/)
+  assert.doesNotMatch(triggers,/\bpaths(?:-ignore)?:/)
+  assert.match(yaml,/run: node scripts\/mobile-browser-smoke\.mjs/)
 })

@@ -1,17 +1,18 @@
 <script setup>
-import {computed,onMounted,onUnmounted,ref} from 'vue'
-import FamilyFinanceProposals from './FamilyFinanceProposals.vue'
-import FamilyFinanceCardPurchases from './FamilyFinanceCardPurchases.vue'
-import FamilySharedEntries from './FamilySharedEntries.vue'
-import FamilySharedMutationRequests from './FamilySharedMutationRequests.vue'
+import {computed,onMounted,onUnmounted,ref,defineAsyncComponent} from 'vue'
 import {validateKakeiboHomeflowAuthorizationUrl} from './homeflow-authorization-url.js'
-import FamilyFinanceMappingAudit from './FamilyFinanceMappingAudit.vue'
-import FamilyFinanceLegacyLink from './FamilyFinanceLegacyLink.vue'
-import FamilyFinanceLegacySharedAdoption from './FamilyFinanceLegacySharedAdoption.vue'
-import FamilyFinanceLegacyTransferLink from './FamilyFinanceLegacyTransferLink.vue'
-import FamilyFinanceAssetOwnership from './FamilyFinanceAssetOwnership.vue'
-import FamilyFinancePlanOwnership from './FamilyFinancePlanOwnership.vue'
-import FamilyFinanceOwnerAdoption from './FamilyFinanceOwnerAdoption.vue'
+// The identity-only login screen never mounts the advanced finance tools.
+const FamilyFinanceProposals=defineAsyncComponent(()=>import('./FamilyFinanceProposals.vue'))
+const FamilyFinanceCardPurchases=defineAsyncComponent(()=>import('./FamilyFinanceCardPurchases.vue'))
+const FamilySharedEntries=defineAsyncComponent(()=>import('./FamilySharedEntries.vue'))
+const FamilySharedMutationRequests=defineAsyncComponent(()=>import('./FamilySharedMutationRequests.vue'))
+const FamilyFinanceMappingAudit=defineAsyncComponent(()=>import('./FamilyFinanceMappingAudit.vue'))
+const FamilyFinanceLegacyLink=defineAsyncComponent(()=>import('./FamilyFinanceLegacyLink.vue'))
+const FamilyFinanceLegacySharedAdoption=defineAsyncComponent(()=>import('./FamilyFinanceLegacySharedAdoption.vue'))
+const FamilyFinanceLegacyTransferLink=defineAsyncComponent(()=>import('./FamilyFinanceLegacyTransferLink.vue'))
+const FamilyFinanceAssetOwnership=defineAsyncComponent(()=>import('./FamilyFinanceAssetOwnership.vue'))
+const FamilyFinancePlanOwnership=defineAsyncComponent(()=>import('./FamilyFinancePlanOwnership.vue'))
+const FamilyFinanceOwnerAdoption=defineAsyncComponent(()=>import('./FamilyFinanceOwnerAdoption.vue'))
 
 const props=defineProps({identityOnly:{type:Boolean,default:false},skipInitialCheck:{type:Boolean,default:false}})
 const emit=defineEmits(['identity-change'])

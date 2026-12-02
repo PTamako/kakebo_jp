@@ -1,12 +1,31 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
+import {parse,compileScript} from '@vue/compiler-sfc';
 
 const source=readFileSync(new URL('../src/FamilyFinanceAccess.vue',import.meta.url),'utf8');
 const app=readFileSync(new URL('../src/App.vue',import.meta.url),'utf8');
 const topbar=readFileSync(new URL('../src/AppTopbar.vue',import.meta.url),'utf8');
 const sharedPages=readFileSync(new URL('../src/OriginalKakeiboPages.vue',import.meta.url),'utf8');
 const proposals=readFileSync(new URL('../src/FamilyFinanceProposals.vue',import.meta.url),'utf8');
+
+// Verify the actual Vue binding and dynamic-import target instead of requiring
+// these advanced tools to be statically bundled into the identity-only screen.
+const accessSetup=compileScript(parse(source,{filename:'FamilyFinanceAccess.vue'}).descriptor,
+ {id:'family-finance-access-test'});
+function assertLazyTool(name){
+ const declaration=accessSetup.scriptSetupAst.filter(node=>node.type==='VariableDeclaration')
+  .flatMap(node=>node.declarations).find(node=>node.id.name===name);
+ const factory=declaration?.init;
+ assert.equal(factory?.type,'CallExpression',name+' must have a component binding');
+ const imported=accessSetup.imports[factory.callee.name];
+ assert.equal(imported?.source,'vue');
+ assert.equal(imported?.imported,'defineAsyncComponent');
+ const loader=factory.arguments[0];
+ assert.equal(loader?.type,'ArrowFunctionExpression');
+ assert.equal(loader.body.callee?.type,'Import',name+' must load its real module on demand');
+ assert.equal(loader.body.arguments[0]?.value,'./'+name+'.vue');
+}
 
 test('the same header component is used for owner and member without exposing financial data',()=>{
  assert.match(topbar,/<FamilyAccountMenu v-if="identity"/)
@@ -96,7 +115,7 @@ test('management keeps owner and member tools available only after explicit expa
 });
 
 test('member-only proposal UI distinguishes HomeFlow submitted from durable Kakeibo applied',()=>{
- assert.match(source,/import FamilyFinanceProposals from '.\/FamilyFinanceProposals.vue'/);
+ assertLazyTool('FamilyFinanceProposals');
  assert.match(source,/<FamilyFinanceProposals v-if="person.role==='member'"/);
  assert.match(source,/:key="'proposals:'\+person.user_id"/);
  assert.match(proposals,/\/api\/family-finance\/proposals\?offset=/);
@@ -211,7 +230,7 @@ test('old payment mapping audit stays owner-only, read-only and does not assume 
  const audit=readFileSync(new URL('../src/FamilyFinanceMappingAudit.vue',import.meta.url),'utf8')
  const route=readFileSync(new URL('../functions/api/family-finance/[[path]].js',import.meta.url),'utf8')
  const backend=readFileSync(new URL('../functions/api/family-finance/legacy-mapping-audit.js',import.meta.url),'utf8')
- assert.match(source,/import FamilyFinanceMappingAudit from '.\/FamilyFinanceMappingAudit.vue'/)
+ assertLazyTool('FamilyFinanceMappingAudit')
  assert.match(source,/<FamilyFinanceMappingAudit v-if="person.role==='owner'"/)
  assert.match(source,/:key="'mapping-audit:'\+person.user_id"/)
  assert.match(source,/:household-id="person.household_id"/)
@@ -250,7 +269,7 @@ test('verified original owner must explicitly fingerprint-confirm legacy row lin
  const backend=readFileSync(new URL('../functions/api/family-finance/legacy-entry-links.js',import.meta.url),'utf8')
  const route=readFileSync(new URL('../functions/api/family-finance/[[path]].js',import.meta.url),'utf8')
  const migration=readFileSync(new URL('../migrations/0027_family_legacy_entry_link_audit.sql',import.meta.url),'utf8')
- assert.match(source,/import FamilyFinanceLegacyLink from '.\/FamilyFinanceLegacyLink.vue'/)
+ assertLazyTool('FamilyFinanceLegacyLink')
  assert.match(source,/<FamilyFinanceLegacyLink v-if="person.role==='owner'"/)
  assert.match(source,/:key="'legacy-entry-links:'\+person.user_id"/)
  assert.match(ui,/requires_explicit_confirmation!==true/)
@@ -299,7 +318,7 @@ test('dual legacy transfer owner mapping stays opt-in and accepts only two indep
  const api=readFileSync(new URL('../functions/api/family-finance/legacy-transfer-links.js',import.meta.url),'utf8')
  const router=readFileSync(new URL('../functions/api/family-finance/[[path]].js',import.meta.url),'utf8')
  const migration=readFileSync(new URL('../migrations/0028_family_legacy_transfer_ids.sql',import.meta.url),'utf8')
- assert.match(source,/import FamilyFinanceLegacyTransferLink from '.\/FamilyFinanceLegacyTransferLink.vue'/)
+ assertLazyTool('FamilyFinanceLegacyTransferLink')
  assert.match(source,/<FamilyFinanceLegacyTransferLink v-if="person.role==='owner'"/)
  assert.match(source,/:key="'legacy-transfer-links:'\+person.user_id"/)
  assert.match(ui,/source_account_id:item.source_account_id,target_account_id:item.target_account_id/)
@@ -352,7 +371,7 @@ test('owner mapping dashboard separates ordinary entries and verified dual trans
 test('household owner-proven balance panel fetches on demand, clears data on actor switch and never guesses legacy owners',()=>{
  const ui=readFileSync(new URL('../src/FamilyFinanceAssetOwnership.vue',import.meta.url),'utf8')
  const backend=readFileSync(new URL('../functions/api/family-finance/asset-owner-projection.js',import.meta.url),'utf8')
- assert.match(source,/import FamilyFinanceAssetOwnership from '.\/FamilyFinanceAssetOwnership.vue'/)
+ assertLazyTool('FamilyFinanceAssetOwnership')
  assert.match(source,/<FamilyFinanceAssetOwnership :key="'asset-provenance:'\+person.user_id"/)
  assert.match(ui,/\/api\/family-finance\/shared\/asset-summary/)
  assert.match(ui,/credentials:'same-origin',cache:'no-store'/)
@@ -375,7 +394,7 @@ test('household owner-proven balance panel fetches on demand, clears data on act
 test('legacy owner resource adoption PWA uses authenticated original actor and bounded idempotent resource batches',()=>{
  const ui=readFileSync(new URL('../src/FamilyFinanceOwnerAdoption.vue',import.meta.url),'utf8')
  const api=readFileSync(new URL('../functions/api/family-finance/resource-owners.js',import.meta.url),'utf8')
- assert.match(source,/import FamilyFinanceOwnerAdoption from '.\/FamilyFinanceOwnerAdoption.vue'/)
+ assertLazyTool('FamilyFinanceOwnerAdoption')
  assert.match(source,/<FamilyFinanceOwnerAdoption v-if="person.role==='owner'"/)
  assert.match(source,/:key="'resource-adoption:'\+person.user_id"/)
  assert.match(ui,/\/api\/family-finance\/legacy\/resource-owners/)

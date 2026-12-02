@@ -1,0 +1,94 @@
+{
+  "format": "kakeibo-household-disaster-recovery",
+  "version": 1,
+  "scope": "household-finance",
+  "accountId": "REPLACE_WITH_CLOUDFLARE_ACCOUNT_ID",
+  "writeFreeze": {
+    "confirmed": false,
+    "windowId": "REPLACE_WITH_ACTUAL_MAINTENANCE_WINDOW",
+    "startedAt": "2026-12-02T00:00:00.000Z"
+  },
+  "databases": [
+    {
+      "name": "kakeibo",
+      "sourceId": "REPLACE_WITH_KAKEIBO_D1_ID",
+      "profile": "kakeibo"
+    },
+    {
+      "name": "homeflow",
+      "sourceId": "REPLACE_WITH_HOMEFLOW_D1_ID",
+      "profile": "homeflow"
+    }
+  ],
+  "buckets": [
+    {
+      "name": "receipts",
+      "sourceName": "kakeibo-receipts"
+    },
+    {
+      "name": "homeflow-media",
+      "sourceName": "replace-with-homeflow-media-bucket"
+    }
+  ],
+  "receiptBindings": [
+    {
+      "database": "kakeibo",
+      "bucket": "receipts",
+      "kind": "kakeibo-receipts"
+    },
+    {
+      "database": "homeflow",
+      "bucket": "homeflow-media",
+      "kind": "homeflow-media"
+    }
+  ],
+  "requiredSecrets": [
+    "AUTH_TOKEN",
+    "JPDA_BRIDGE_SECRET",
+    "KAKEIBO_APPROVAL_VERIFICATION_SECRET",
+    "KAKEIBO_BANK_TRANSFER_EXECUTION_SECRET",
+    "KAKEIBO_BANK_TRANSFER_PROOF_SECRET",
+    "KAKEIBO_BANK_TRANSFER_SUBMISSION_SECRET",
+    "KAKEIBO_CARD_EXECUTION_SECRET",
+    "KAKEIBO_CARD_PROOF_SECRET",
+    "KAKEIBO_CARD_SUBMISSION_SECRET",
+    "KAKEIBO_CROSS_MEMBER_PROOF_SECRET",
+    "KAKEIBO_DOCUMENT_ACCOUNT_VERIFICATION_SECRET",
+    "KAKEIBO_DOCUMENT_FINANCE_SECRET",
+    "KAKEIBO_FAMILY_PENDING_KEY",
+    "KAKEIBO_POINTS_EXECUTION_SECRET",
+    "KAKEIBO_POINTS_PROOF_SECRET",
+    "KAKEIBO_POINTS_SUBMISSION_SECRET",
+    "KAKEIBO_PREPAID_EXECUTION_SECRET",
+    "KAKEIBO_PREPAID_PROOF_SECRET",
+    "KAKEIBO_PREPAID_SUBMISSION_SECRET",
+    "KAKEIBO_RECURRING_PAYLOAD_KEY",
+    "KAKEIBO_RECURRING_POLICY_SUBMISSION_SECRET",
+    "KAKEIBO_RECURRING_RECEIPT_SECRET",
+    "KAKEIBO_SBI_CASH_EXECUTION_SECRET",
+    "KAKEIBO_SBI_CASH_PROOF_SECRET",
+    "KAKEIBO_SBI_CASH_SUBMISSION_SECRET",
+    "KAKEIBO_SHARED_MUTATION_EXECUTION_SECRET",
+    "KAKEIBO_SHARED_MUTATION_PROOF_SECRET",
+    "KAKEIBO_SHARED_MUTATION_SUBMISSION_SECRET",
+    "KAKEIBO_SSO_ENCRYPTION_KEY"
+  ],
+  "externalDependencies": [
+    {
+      "name": "homeflow",
+      "recovery": "included",
+      "reason": "Household identity, member ownership, approvals and audit events"
+    },
+    {
+      "name": "jp-document-assistant",
+      "recovery": "separate-required",
+      "reason": "Include its complete D1/R2 and explicit source-evidence pairing rules when recovering document-origin finance"
+    },
+    {
+      "name": "it-study-platform",
+      "recovery": "separate-required",
+      "reason": "Other HomeFlow approval targets are outside this two-database package"
+    }
+  ],
+  "references": []
+}

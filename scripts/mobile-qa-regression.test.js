@@ -59,7 +59,7 @@ test('failed finance loads cannot be exported as stale complete backups', () => 
   assert.match(finance, /:error="memberView \? memberError : loadError"/)
   assert.match(managementHeader, /v-if="error" class="finance-load-error" role="alert"/)
   assert.match(finance, /:disabled="busy\|\|backupBusy\|\|!loaded" @click="downloadBackup"/)
-  assert.match(finance, /JSON：帳簿のみ／ZIP：帳簿と画像/)
+  assert.match(finance, /JSONは明細と設定、ZIPは画像も含みます/)
 })
 
 test('mobile navigation, keyboard and charts retain touch-safe affordances', () => {
@@ -95,7 +95,10 @@ test('native select, calendar and time pickers never hide the bottom tab bar on 
 })
 
 test('Pages production build runs API and OCR regression suite before Vite', () => {
-  assert.equal(pkg.scripts.build, 'npm run test:parse && npm run security:audit:prod && vite build')
+  assert.deepEqual(pkg.scripts.build.split('&&').map(step => step.trim()), [
+    'npm run test:parse', 'npm run security:audit', 'npm run security:audit:prod', 'vite build'
+  ])
+  assert.equal(pkg.scripts['security:audit'], 'npm audit --audit-level=low')
   assert.match(pkg.scripts['test:parse'], /^node --test(?: --test-reporter=spec)? scripts\/\*\.test\.js tests\/\*\.test\.mjs$/)
 })
 

@@ -15,3 +15,50 @@ test('custom annual start dates are validated and lower must be below upper',()=
  assert.equal(validCreditCardAlertSettings({...valid,cycleStartDay:32}),false)
  assert.equal(validCreditCardAlertSettings({...valid,lowerThresholdJpy:0}),false)
 })
+
+test('private projection checks active owner identity and returns live expense totals',async()=>{
+ const {privateCreditCardSpendingAlertSnapshot}=await import('../functions/api/credit-card-spending-alerts.js')
+ const sql=[]
+ const db={prepare(query){
+  sql.push(query)
+  return {bind(...args){this.args=args;return this},
+   async first(){
+    if(query.includes('homeflow_identity_links'))return {ok:1}
+    if(query.includes('SUM(amount)'))return {amount:125000}
+    throw Error('unexpected first query')
+   },
+   async all(){return {results:[{payment_source:'楽天カード',enabled:1,lower_enabled:1,
+    lower_threshold_jpy:100000,upper_enabled:1,upper_threshold_jpy:300000,
+    cycle_start_month:10,cycle_start_day:11,version:3,name:'楽天カード'}]}}
+  }
+ }}
+ const response=await privateCreditCardSpendingAlertSnapshot({DB:db},{
+  householdId:'household',ownerUserId:'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',day:'2026-12-02'
+ })
+ assert.equal(response.status,200)
+ const body=await response.json()
+ assert.equal(body.items[0].amount,125000)
+ assert.equal(body.items[0].periodStart,'2026-10-11')
+ assert.equal(body.items[0].periodEnd,'2027-10-10')
+ assert.ok(sql.some(query=>query.includes("type='expense'")))
+})
+test('private projection denies an inactive or unrelated identity before reading cards',async()=>{
+ const {privateCreditCardSpendingAlertSnapshot}=await import('../functions/api/credit-card-spending-alerts.js')
+ let queries=0
+ const db={prepare(){queries++;return {bind(){return this},async first(){return null}}}}
+ const response=await privateCreditCardSpendingAlertSnapshot({DB:db},{
+  householdId:'household',ownerUserId:'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',day:'2026-12-02'
+ })
+ assert.equal(response.status,403)
+ assert.equal(queries,1)
+})
+test('settings writes require the verified original owner before touching D1',async()=>{
+ const {handleCreditCardAlertSettings}=await import('../functions/api/credit-card-spending-alerts.js')
+ let queries=0
+ const db={prepare(){queries++;throw Error('must not query')}}
+ const response=await handleCreditCardAlertSettings(db,new Request('https://kakeibo.invalid/api/credit-card-spending-alerts',{
+  method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({})
+ }), 'POST',{verified:false})
+ assert.equal(response.status,403)
+ assert.equal(queries,0)
+})

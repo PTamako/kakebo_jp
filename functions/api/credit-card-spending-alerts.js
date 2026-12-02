@@ -103,9 +103,7 @@ export async function privateCreditCardSpendingAlertSnapshot(env,{householdId,ow
   if(!period||!Number.isSafeInteger(row.version)||row.version<1)continue
   const total=await db.prepare(`SELECT COALESCE(SUM(amount),0) AS amount FROM entries
    WHERE payment_source=?1 AND type='expense' AND amount>0
-    AND date>=?2 AND date<=?3
-    AND NOT (amount=0 AND (COALESCE(client_request_id,'') LIKE 'hfcard:%'
-      OR COALESCE(client_request_id,'') LIKE 'hfprepaid:%'))`)
+    AND date>=?2 AND date<=?3`)
    .bind(row.payment_source,period.start,period.end).first()
   const amount=Number(total?.amount||0)
   if(!Number.isSafeInteger(amount)||amount<0)throw Error('invalid_credit_card_spending_total')

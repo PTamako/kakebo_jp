@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import {DatabaseSync} from 'node:sqlite'
 import {readFileSync} from 'node:fs'
 import {handleVariableRecurring,variableBillLedgerNote} from '../functions/api/variable-recurring.js'
+import {buildVariableBillReview} from '../src/variable-recurring-display.js'
 const migration=readFileSync(new URL('../migrations/0109_variable_recurring_bills.sql',import.meta.url),'utf8')
 const origin='https://kakeibo.example'
 const uuid='11111111-1111-4111-8111-111111111111'
@@ -36,7 +37,7 @@ function fixture(){
   const headers=payload===undefined?{}:{'content-type':'application/json'}
   const req=new Request(origin+'/api/variable-recurring'+path,{method,headers,
    body:payload===undefined?undefined:JSON.stringify(payload)})
-  const parts=['variable-recurring',...path.split('/').filter(Boolean)]
+  const parts=new URL(req.url).pathname.slice('/api/'.length).split('/').filter(Boolean)
   const response=await handleVariableRecurring(req,db,parts)
   return {httpStatus:response.status,...await response.json()}
  }
@@ -57,6 +58,97 @@ test('draft variable bill has no ledger effect and does not require amount or pa
  assert.equal(list.bills[0].status,'draft')
  assert.equal(list.bills[0].amountJpy,null)
  assert.equal((await f.send('POST','/'+uuid+'/confirm',{periodMonth:'2026-11'})).httpStatus,409)
+})
+test('review GET covers old posted periods and drafts beyond 800 recent bills without writing',async t=>{
+ t.mock.timers.enable({apis:['Date'],now:new Date('2026-12-02T03:00:00Z')})
+ const f=fixture()
+ await f.send('POST','',f.plan(uuid,{startMonth:'2016-01'}))
+ await f.send('POST','',f.plan(other,{name:'停止した請求',startMonth:'2016-01'}))
+ await f.send('PUT','/'+other,f.plan(other,{name:'停止した請求',startMonth:'2016-01',enabled:false}))
+ const entry=f.sql.prepare("INSERT INTO entries(date,time,amount,category,merchant,note,raw,type,payment_source) "+
+  "VALUES('2017-01-05','',100,'光熱費','履歴','','','expense','現金')").run().lastInsertRowid
+ const insert=f.sql.prepare('INSERT INTO variable_recurring_bills '+
+  '(plan_id,period_month,amount_jpy,expense_date,status,posted_entry_id,updated_at) VALUES(?,?,?,?,?,?,?)')
+ insert.run(uuid,'2016-12',1987,'2017-01-05','draft',null,1)
+ insert.run(uuid,'2017-01',2300,'2017-02-05','posted',entry,1)
+ insert.run(uuid,'2016-11',2000,'2016-12-05','posted',entry,1)
+ insert.run(uuid,'2099-12',2500,'2099-12-01','posted',entry,1)
+ insert.run(other,'2016-12',1900,'2017-01-05','draft',null,1)
+ insert.run(other,'2017-01',2100,'2017-02-05','posted',entry,1)
+ // More than 800 newer records push the target's early posted/draft rows out
+ // of the legacy response while keeping their real state in the database.
+ for(let p=1;p<=9;p++){
+  const pid=String(p).padStart(8,'0')+'-3333-4333-8333-'+String(p).padStart(12,'0')
+  await f.send('POST','',f.plan(pid,{name:'請求 '+p,startMonth:'2016-01'}))
+  for(let offset=0;offset<100;offset++){
+   const date=new Date(Date.UTC(2018,8+offset,1)).toISOString().slice(0,7)
+   insert.run(pid,date,100+p,date+'-01','posted',entry,1)
+  }
+ }
+ const counts=()=>({
+  plans:f.sql.prepare('SELECT COUNT(*) n FROM variable_recurring_plans').get().n,
+  bills:f.sql.prepare('SELECT COUNT(*) n FROM variable_recurring_bills').get().n,
+  drafts:f.sql.prepare("SELECT COUNT(*) n FROM variable_recurring_bills WHERE status='draft'").get().n,
+  entries:f.sql.prepare('SELECT COUNT(*) n FROM entries').get().n
+ })
+ const before=counts()
+ const ordinary=await f.send('GET','')
+ assert.equal(ordinary.httpStatus,200)
+ assert.equal(ordinary.bills.length,800)
+ assert.equal(ordinary.bills.some(b=>b.planId===uuid&&b.periodMonth==='2016-12'),false)
+ assert.equal(ordinary.bills.some(b=>b.planId===uuid&&b.periodMonth==='2017-01'),false)
+ assert.equal(Object.hasOwn(ordinary,'postedPeriods'),false)
+ assert.equal(Object.hasOwn(ordinary,'reviewStartMonth'),false)
+ const result=await f.send('GET','?review=1')
+ assert.equal(result.httpStatus,200)
+ assert.equal(result.reviewStartMonth,'2017-01')
+ const oldDraft=result.bills.find(b=>b.planId===uuid&&b.periodMonth==='2016-12')
+ assert.equal(oldDraft.amountJpy,1987)
+ assert.equal(oldDraft.expenseDate,'2017-01-05')
+ assert.equal(oldDraft.status,'draft')
+ assert.equal(new Set(result.bills.map(b=>b.planId+':'+b.periodMonth)).size,result.bills.length)
+ assert.deepEqual(result.postedPeriods.find(b=>b.planId===uuid&&b.periodMonth==='2017-01'),
+  {planId:uuid,periodMonth:'2017-01',status:'posted'})
+ assert.ok(result.postedPeriods.every(b=>Object.keys(b).sort().join(',')==='periodMonth,planId,status'))
+ assert.equal(result.postedPeriods.some(b=>b.planId===uuid&&b.periodMonth==='2016-11'),false)
+ assert.equal(result.postedPeriods.some(b=>b.periodMonth==='2099-12'),false)
+ assert.equal(result.postedPeriods.some(b=>b.planId===other),false)
+ const candidates=buildVariableBillReview(result.plans,[...result.bills,...result.postedPeriods],'2026-12-02')
+ assert.equal(candidates.some(c=>c.plan.id===uuid&&c.periodMonth==='2017-01'),false)
+ assert.equal(candidates.find(c=>c.plan.id===uuid&&c.periodMonth==='2016-12')?.status,'ready')
+ assert.equal(candidates.some(c=>c.plan.id===other),false)
+ assert.deepEqual(counts(),before)
+ const ignoredFlag=await f.send('GET','?review=0')
+ assert.equal(ignoredFlag.bills.length,800)
+ assert.equal(Object.hasOwn(ignoredFlag,'postedPeriods'),false)
+})
+test('review status projection is limited to the same 150 displayed plans',async t=>{
+ t.mock.timers.enable({apis:['Date'],now:new Date('2026-12-02T03:00:00Z')})
+ const f=fixture()
+ const insertPlan=f.sql.prepare('INSERT INTO variable_recurring_plans '+
+  '(id,name,category,payment_source,start_month,interval_months,enabled,created_at,updated_at) '+
+  "VALUES(?,?,'光熱費','現金','2026-12',1,1,1,1)")
+ const ids=[]
+ for(let i=1;i<=151;i++){
+  const pid=String(i).padStart(8,'0')+'-3333-4333-8333-'+String(i).padStart(12,'0')
+  ids.push(pid)
+  insertPlan.run(pid,'請求 '+String(i).padStart(3,'0'))
+ }
+ const entry=f.sql.prepare("INSERT INTO entries(date,amount,type) VALUES('2026-12-01',100,'expense')")
+  .run().lastInsertRowid
+ const insertBill=f.sql.prepare('INSERT INTO variable_recurring_bills '+
+  '(plan_id,period_month,amount_jpy,status,posted_entry_id,updated_at) '+
+  "VALUES(?,'2026-12',100,'posted',?,1)")
+ insertBill.run(ids[0],entry)
+ insertBill.run(ids[150],entry)
+ const result=await f.send('GET','?review=1')
+ assert.equal(result.httpStatus,200)
+ assert.equal(result.plans.length,150)
+ assert.equal(result.plans.some(p=>p.id===ids[150]),false)
+ assert.deepEqual(result.postedPeriods,[{planId:ids[0],periodMonth:'2026-12',status:'posted'}])
+ const candidates=buildVariableBillReview(result.plans,[...result.bills,...result.postedPeriods],'2026-12-02')
+ assert.equal(candidates.length,149)
+ assert.equal(candidates.some(c=>c.plan.id===ids[0]||c.plan.id===ids[150]),false)
 })
 test('explicit confirmation posts exactly once; replay never adds a second expense',async()=>{
  const f=fixture()

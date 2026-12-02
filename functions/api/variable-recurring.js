@@ -1,6 +1,7 @@
 // Legacy owner-only variable bill endpoint. Mounted inside the authenticated
 // /api catch-all AFTER verifyLegacyOwner/session validation. Never auto-post.
 import {validateRegisteredPaymentSource} from './payment-source-validation.js'
+import {variableBillReviewStartMonth} from '../../src/variable-recurring-display.js'
 const json=(x,s=200)=>Response.json(x,{status:s,headers:{'cache-control':'no-store'}})
 const fail=(msg,status=400)=>json({error:msg},status)
 const id=/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
@@ -70,11 +71,42 @@ export async function handleVariableRecurring(request,db,parts,{scheduledToday}=
  const postingToday=date(scheduledToday)?scheduledToday:today()
  try{
   if(method==='GET'&&parts.length===1){
-   const [p,b]=await db.batch([
+   const includeReview=new URL(request.url).searchParams.get('review')==='1'
+   const reviewToday=includeReview?today():null
+   const reviewStartMonth=includeReview?variableBillReviewStartMonth(reviewToday):null
+   const statements=[
     db.prepare('SELECT * FROM variable_recurring_plans ORDER BY enabled DESC,name LIMIT 150'),
     db.prepare('SELECT * FROM variable_recurring_bills ORDER BY period_month DESC LIMIT 800')
-   ])
-   return json({plans:(p.results||[]).map(fromRow),bills:(b.results||[]).map(billRow)})
+   ]
+   if(includeReview){
+    // Review coverage must not inherit the recent-detail limit: an old posted
+    // period would otherwise look missing, and an older draft could disappear.
+    const displayedPlanIds='SELECT id FROM variable_recurring_plans ORDER BY enabled DESC,name LIMIT 150'
+    statements.push(
+     db.prepare("SELECT * FROM variable_recurring_bills WHERE status='draft' "+
+      'AND plan_id IN ('+displayedPlanIds+') ORDER BY period_month DESC'),
+     db.prepare('SELECT b.plan_id,b.period_month,b.status FROM variable_recurring_bills b '+
+      'JOIN variable_recurring_plans p ON p.id=b.plan_id '+
+      "WHERE b.status='posted' AND b.period_month>=? AND b.period_month<=? "+
+      'AND p.enabled=1 AND b.plan_id IN ('+displayedPlanIds+')')
+      .bind(reviewStartMonth,reviewToday.slice(0,7))
+    )
+   }
+   const [p,b,drafts,posted]=await db.batch(statements)
+   const result={plans:(p.results||[]).map(fromRow),bills:(b.results||[]).map(billRow)}
+   if(includeReview){
+    const fullBills=new Map(result.bills.map(bill=>[bill.planId+':'+bill.periodMonth,bill]))
+    for(const row of drafts.results||[]){
+     const bill=billRow(row)
+     fullBills.set(bill.planId+':'+bill.periodMonth,bill)
+    }
+    result.bills=[...fullBills.values()]
+    result.postedPeriods=(posted.results||[]).map(row=>({
+     planId:row.plan_id,periodMonth:row.period_month,status:'posted'
+    }))
+    result.reviewStartMonth=reviewStartMonth
+   }
+   return json(result)
   }
   if(method==='POST'&&parts.length===1){
    const x=await parse(request)

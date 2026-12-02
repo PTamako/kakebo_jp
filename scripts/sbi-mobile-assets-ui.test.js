@@ -129,3 +129,11 @@ test('spot purchases and points live under balance; management tracks recurring 
   assert.match(portfolio,/clientRequestId=crypto\.randomUUID\(\)/)
   assert.match(page,/:refresh-key="ledgerRevision"/)
 })
+
+test('purchase history month label stays on one line and the native picker fits mobile widths', () => {
+  assert.match(portfolio, /class="sbi-activity-month">\s*<span>対象月<\/span>\s*<input v-model="month" type="month" aria-label="買付履歴の対象月" @change="load"/)
+  assert.match(portfolio, /\.sbi-activity-month\{[^}]*grid-template-columns:max-content minmax\(0,1fr\)/)
+  assert.match(portfolio, /\.sbi-activity-month>span\{[^}]*white-space:nowrap/)
+  assert.match(portfolio, /\.sbi-activity-month input\{[^}]*width:100%;min-width:0;max-width:100%/)
+  assert.match(portfolio, /\.sbi-activity-month input\{[^}]*min-height:44px/)
+})

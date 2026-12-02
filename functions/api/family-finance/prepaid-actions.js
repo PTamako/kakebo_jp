@@ -101,11 +101,6 @@ async function prepare(req,env,url,user){
  const x=await read(req,url);
  if(x?.expected_user_id!==user.user_id)return fail('ACTOR_CHANGED',403);
  if(!valid(x,user))return fail('INVALID_PREPAID_ACTION',400);
- if(!await checkAccounts(env.DB,user,x))return fail('PREPAID_ACCOUNT_CHANGED');
- if(x.action==='spend'){
-  const available=await balance(env.DB,x.prepaid_account_id);
-  if(available===null||available<x.amount_jpy)return fail('PREPAID_INSUFFICIENT_BALANCE');
- }
  const raw=JSON.stringify(x.action==='topup'?{
   action:'topup',prepaid_account_id:x.prepaid_account_id,prepaid_version:x.prepaid_version,
   bank_account_id:x.bank_account_id,bank_version:x.bank_version,
@@ -124,6 +119,13 @@ async function prepare(req,env,url,user){
   if(previous.payload_sha256!==digest||previous.requester_user_id!==user.user_id||
    previous.household_id!==user.household_id)return fail('PREPAID_IDEMPOTENCY_CONFLICT');
   return json({ok:true,prepared:visible(await one(env.DB,previous.request_id,user)),replayed:true});
+ }
+ // A completed spend may already have reduced the balance or changed the
+ // account version. Its exact replay returns the original scoped receipt.
+ if(!await checkAccounts(env.DB,user,x))return fail('PREPAID_ACCOUNT_CHANGED');
+ if(x.action==='spend'){
+  const available=await balance(env.DB,x.prepaid_account_id);
+  if(available===null||available<x.amount_jpy)return fail('PREPAID_INSUFFICIENT_BALANCE');
  }
  const id=makeId(),at=Date.now(),encrypted=await seal(env,id,raw);
  try{

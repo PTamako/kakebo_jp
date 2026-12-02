@@ -1,0 +1,43 @@
+// Shared by the editor and the owner-only API so disabled preferences round-trip.
+export const validPaymentSourceName=name=>typeof name==='string'&&name.trim().length>0&&
+ name.length<=80&&!/[\x00-\x1f]/.test(name)
+const amountOK=n=>Number.isSafeInteger(n)&&n>=0&&n<=100000000
+export const creditCardAlertDefaults=()=>({enabled:false,lowerEnabled:true,
+ lowerThresholdJpy:100000,upperEnabled:true,upperThresholdJpy:300000,
+ cycleStartMonth:10,cycleStartDay:11,version:0})
+export const validCreditCardAlertAnchor=(month,day)=>Number.isInteger(month)&&month>=1&&month<=12&&
+ Number.isInteger(day)&&day>=1&&day<=[31,29,31,30,31,30,31,31,30,31,30,31][month-1]
+export function validCreditCardAlertSettings(value){
+ return !!value&&typeof value==='object'&&!Array.isArray(value)&&typeof value.enabled==='boolean'&&
+  typeof value.lowerEnabled==='boolean'&&typeof value.upperEnabled==='boolean'&&
+  amountOK(value.lowerThresholdJpy)&&amountOK(value.upperThresholdJpy)&&
+  (value.lowerEnabled?value.lowerThresholdJpy>0:value.lowerThresholdJpy===0)&&
+  (value.upperEnabled?value.upperThresholdJpy>0:value.upperThresholdJpy===0)&&
+  (!value.enabled||value.lowerEnabled||value.upperEnabled)&&
+  (!value.lowerEnabled||!value.upperEnabled||value.lowerThresholdJpy<value.upperThresholdJpy)&&
+  validCreditCardAlertAnchor(value.cycleStartMonth,value.cycleStartDay)
+}
+export const creditCardAlertFields=['enabled','lowerEnabled','lowerThresholdJpy','upperEnabled',
+ 'upperThresholdJpy','cycleStartMonth','cycleStartDay']
+export const sameCreditCardAlertSettings=(a,b)=>!!a&&!!b&&creditCardAlertFields.every(key=>a[key]===b[key])
+export function creditCardAlertDraft({enabled,lower,upper,month,day}){
+ const lowerSet=String(lower).trim()!=='',upperSet=String(upper).trim()!==''
+ return {enabled:!!enabled,lowerEnabled:lowerSet,lowerThresholdJpy:lowerSet?Number(lower):0,
+  upperEnabled:upperSet,upperThresholdJpy:upperSet?Number(upper):0,
+  cycleStartMonth:Number(month),cycleStartDay:Number(day)}
+}
+export const validCreditCardAlertDay=value=>typeof value==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(value)&&
+ Number(value.slice(0,4))>=1&&Number(value.slice(0,4))<=9998&&
+ !Number.isNaN(Date.parse(value+'T00:00:00Z'))&&new Date(value+'T00:00:00Z').toISOString().slice(0,10)===value
+const anchorDate=(year,month,day)=>{
+ const end=new Date(0);end.setUTCFullYear(year,month,0)
+ const date=new Date(0);date.setUTCFullYear(year,month-1,Math.min(day,end.getUTCDate()))
+ return date.toISOString().slice(0,10)
+}
+export function cardSpendingPeriod(day,month,startDay){
+ if(!validCreditCardAlertDay(day)||!validCreditCardAlertAnchor(month,startDay))return null
+ const year=Number(day.slice(0,4)),startYear=day<anchorDate(year,month,startDay)?year-1:year
+ if(startYear<1)return null
+ const start=anchorDate(startYear,month,startDay),nextStart=anchorDate(startYear+1,month,startDay)
+ return {start,end:new Date(Date.parse(nextStart+'T00:00:00Z')-86400000).toISOString().slice(0,10)}
+}

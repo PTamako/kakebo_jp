@@ -114,13 +114,14 @@ const memberReceiptIndex=computed(()=>{
  return map
 })
 async function reloadMemberReceipts(){
- const actor=props.user.user_id
+ const actor=props.user.user_id,household=props.user.household_id,ticket=memberDraftEpoch
+ const current=()=>alive&&ticket===memberDraftEpoch&&actor===props.user.user_id&&household===props.user.household_id
  try{
   const items=[],seen=new Set()
   let cursor=''
   for(let page=0;page<50;page++){
    const data=await api('member-receipts'+(cursor?'?before='+encodeURIComponent(cursor):''))
-   if(actor!==props.user.user_id)return
+   if(!current())return
    if(data.scope!=='personal'||data.viewer_user_id!==actor||
       !Array.isArray(data.items)||data.items.length>200)
     throw Error('画像の所有者を確認できません')
@@ -131,7 +132,7 @@ async function reloadMemberReceipts(){
    seen.add(data.next_cursor);cursor=data.next_cursor
   }
   throw Error('一度に表示できる件数を超えました。期間別に管理してください')
- }catch(e){if(actor===props.user.user_id)memberReceiptError.value='レシート画像を読み込めません：'+e.message}
+ }catch(e){if(current())memberReceiptError.value='レシート画像を読み込めません：'+e.message}
 }
 async function fetchMemberReceipt(id){
  if(!/^[a-f0-9]{32}$/.test(id))throw Error('画像の番号を確認してください')
@@ -157,18 +158,21 @@ async function deleteMemberReceipt(id){
 }
 async function saveMemberReceipt(record,receiptRef){
  if(record.type!=='expense'||!record.receiptImage||!receiptRef)return
- const actor=props.user.user_id,blob=record.receiptImage
+ const actor=props.user.user_id,household=props.user.household_id,identity=memberDraftEpoch,blob=record.receiptImage
+ const check=()=>{if(!alive||identity!==memberDraftEpoch||actor!==props.user.user_id||household!==props.user.household_id)
+  throw Error('別のアカウントへ画像を保存できません')}
  if(!['image/jpeg','image/webp'].includes(blob.type)||!blob.size||blob.size>204800)
   throw Error('レシート画像を200KB以下にしてください')
  if(!record.receiptIdempotencyKey)record.receiptIdempotencyKey='receipt:'+crypto.randomUUID()
  const sha256=[...new Uint8Array(await crypto.subtle.digest('SHA-256',await blob.arrayBuffer()))]
   .map(b=>b.toString(16).padStart(2,'0')).join('')
+ check()
  const prepared=await api('member-receipts',request({
    expected_user_id:actor,idempotency_key:record.receiptIdempotencyKey,
    receipt_ref:receiptRef,receipt_date:record.date,merchant:String(record.merchant||'').slice(0,120),
    content_type:blob.type,size_bytes:blob.size,sha256
  }))
- if(actor!==props.user.user_id)throw Error('別のアカウントへ画像を保存できません')
+ check()
  if(prepared.item?.state!=='ready'){
   const id=prepared.item?.receipt_id
   if(!/^[a-f0-9]{32}$/.test(id))throw Error('画像の保存先を確認できません')
@@ -176,6 +180,7 @@ async function saveMemberReceipt(record,receiptRef){
    method:'PUT',credentials:'same-origin',cache:'no-store',
    headers:{'content-type':blob.type},body:blob})
   const result=await res.json().catch(()=>({}))
+  check()
   if(!res.ok||result.ok!==true||result.item?.state!=='ready')
    throw Error(result.code||'画像保存に失敗しました')
  }
@@ -202,19 +207,23 @@ function noteMemberReceiptRetry(record,receiptRef,error){
  memberReceiptError.value='記帳は受付済みです。画像の再送が必要です：'+(error?.message||error)
 }
 async function retryMemberReceipt(){
- if(memberEntryPending.value||!memberReceiptRetry.value.length)return
- const actor=props.user.user_id,household=props.user.household_id
+ if(memberEntryPending.value||!memberDraftLoaded.value||!memberReceiptRetry.value.length)return
+ const context=memberDraftContext(),actor=context.user,household=context.household
  const attempts=[...memberReceiptRetry.value];memberReceiptRetry.value=[]
+ memberEntryPending.value=true
+ try{
  for(const item of attempts){
-  if(actor!==props.user.user_id||household!==props.user.household_id)return
+  if(!context.current())return
   try{
    await saveMemberReceipt(item.record,item.receiptRef)
+   context.check()
    // An unconsumed ledger draft keeps its outbox receipt until finalized.
    if(!memberEntries.value.some(row=>row.receiptIdempotencyKey===item.record.receiptIdempotencyKey))
     await removeMemberReceiptOutbox(actor,household,item.record.receiptIdempotencyKey)
-  }catch(e){noteMemberReceiptRetry(item.record,item.receiptRef,e)}
+  }catch(e){if(!context.current())return;noteMemberReceiptRetry(item.record,item.receiptRef,e)}
  }
- if(!memberReceiptRetry.value.length)memberReceiptError.value=''
+ if(context.current()&&!memberReceiptRetry.value.length)memberReceiptError.value=''
+ }finally{if(context.current())memberEntryPending.value=false}
 }
 const month=ref(new Date(Date.now()+9*3600000).toISOString().slice(0,7))
 const year=ref(month.value.slice(0,4))
@@ -445,6 +454,15 @@ const memberAiQuota=ref(null)
 const memberDraftLoaded=ref(false)
 let memberDraftTimer=null,memberDraftEpoch=0,memberDraftWriteQueue=Promise.resolve()
 let memberDraftOwner={userId:props.user.user_id,householdId:props.user.household_id}
+function memberDraftContext(){
+ const user=props.user.user_id,household=props.user.household_id,ticket=memberDraftEpoch
+ const current=()=>alive&&memberDraftLoaded.value&&ticket===memberDraftEpoch&&
+  user===props.user.user_id&&household===props.user.household_id&&
+  user===memberDraftOwner.userId&&household===memberDraftOwner.householdId
+ const check=()=>{if(!current())throw Error('アカウントが変更されました。元の本人で送信結果を再確認してください')}
+ check()
+ return {user,household,current,check}
+}
 function memberDraftValue(nextForms=memberEntries.value){
  return memberDraftSnapshot({userId:memberDraftOwner.userId,householdId:memberDraftOwner.householdId,
   forms:nextForms,rawText:memberRawText.value,inputMode:memberInputMode.value,
@@ -461,17 +479,22 @@ async function persistMemberDraft(nextForms=memberEntries.value){
   memberDraftOwner.householdId!==props.user.household_id)
   throw Error('端末の下書き復元が完了していません。再読み込みしてください')
  if(memberDraftTimer){clearTimeout(memberDraftTimer);memberDraftTimer=null}
+ const context=memberDraftContext()
  const snapshot=memberDraftValue(nextForms)
  try{await queueMemberDraftWrite(snapshot)}
  catch(e){throw Error('下書きと再送防止IDを端末に保存できません：'+e.message)}
+ context.check()
  return snapshot
 }
 function scheduleMemberDraftSave(){
  if(!memberDraftLoaded.value)return
  if(memberDraftTimer)clearTimeout(memberDraftTimer)
+ const context=memberDraftContext()
  memberDraftTimer=setTimeout(()=>{
   memberDraftTimer=null
-  void persistMemberDraft().catch(e=>{memberEntryError.value=e.message})
+  if(context.current())void persistMemberDraft().catch(e=>{
+   if(context.current())memberEntryError.value=e.message
+  })
  },300)
 }
 watch([memberEntries,memberRawText,memberInputMode],scheduleMemberDraftSave,{deep:true})
@@ -490,7 +513,7 @@ async function hydrateMemberDraft(){
   // OCR/text-only entries never create a receipt attachment.
   let receipts=[]
   try{receipts=await readMemberReceiptOutbox(user,household)}
-  catch(e){memberReceiptError.value='保存済み小票の確認に失敗しました：'+e.message}
+  catch(e){if(ticket===memberDraftEpoch)memberReceiptError.value='保存済み小票の確認に失敗しました：'+e.message}
   if(ticket!==memberDraftEpoch||user!==props.user.user_id||household!==props.user.household_id)return
   const staged=new Map(receipts.map(item=>[item.key,item]))
   memberReceiptRetry.value=receipts.filter(item=>item.receiptRef).map(item=>({
@@ -513,16 +536,20 @@ async function hydrateMemberDraft(){
  }
 }
 function memberDraftHidden(){
- if(document.visibilityState==='hidden'&&memberDraftLoaded.value)
-  void persistMemberDraft().catch(e=>{memberEntryError.value=e.message})
+ if(document.visibilityState==='hidden'&&memberDraftLoaded.value){
+  const context=memberDraftContext()
+  void persistMemberDraft().catch(e=>{if(context.current())memberEntryError.value=e.message})
+ }
 }
 
 const memberAiEnabled=ref((()=>{
  try{return localStorage.getItem('kakeibo-ai-ocr-enabled')==='true'}catch{return false}
 })())
 async function refreshMemberAiQuota(){
- try{memberAiQuota.value=await api('ai-ocr/quota')}
- catch{memberAiQuota.value=null}
+ const user=props.user.user_id,household=props.user.household_id,ticket=memberDraftEpoch
+ const current=()=>alive&&user===props.user.user_id&&household===props.user.household_id&&ticket===memberDraftEpoch
+ try{const quota=await api('ai-ocr/quota');if(current())memberAiQuota.value=quota}
+ catch{if(current())memberAiQuota.value=null}
 }
 function setMemberAiEnabled(enabled){
  memberAiEnabled.value=enabled===true
@@ -538,7 +565,24 @@ function addMemberEntry(){
  if(!entryExpenseCategories.value.length){memberEntryError.value='カテゴリを読み込めません。再読み込みしてください';void loadMemberCategories();return}
  memberEntries.value.push(newEntry())
 }
-function removeMemberEntry(index){if(!memberEntryPending.value)memberEntries.value.splice(index,1)}
+async function removeMemberEntry(index){
+ if(memberEntryPending.value||!memberDraftLoaded.value)return
+ const context=memberDraftContext(),record=memberEntries.value[index]
+ if(!record)return
+ memberEntryPending.value=true
+ try{
+  const approval=await readMemberDeviceState(context.user,context.household,'shared-inline')
+  context.check()
+  if(pendingPaidEntry||record.neutralSpouseTransferKey||record.memberAssetPending||
+    record.receiptSubmitRef||index===0&&approval&&!approval.acknowledged)
+   throw Error('送信結果が未確認の記録は削除できません。同じ内容で再送して確認してください')
+  const remaining=memberEntries.value.filter((_,i)=>i!==index)
+  await persistMemberDraft(remaining)
+  context.check()
+  memberEntries.value=remaining
+ }catch(e){if(context.current())memberEntryError.value=e.message}
+ finally{if(context.current())memberEntryPending.value=false}
+}
 function setMemberEntryType(type,entry){
  if(!['expense','income','transfer'].includes(type))return
  entry.type=type
@@ -548,10 +592,19 @@ function setMemberEntryType(type,entry){
  entry.transferDate=type==='transfer'?entry.date:''
  entry.paymentSource=type==='expense'?'cash':''
 }
-function recognizeMemberText(fromImage=false){
+async function recognizeMemberText(fromImage=false){
+ if(memberEntryPending.value||!memberDraftLoaded.value)return false
+ const context=memberDraftContext()
+ memberEntryPending.value=true
  memberEntryError.value='';memberEntryNotice.value=''
+ try{
+ const approval=await readMemberDeviceState(context.user,context.household,'shared-inline')
+ context.check()
+ if(pendingPaidEntry||memberEntries.value.some(row=>row.neutralSpouseTransferKey||
+   row.memberAssetPending||row.receiptSubmitRef)||approval&&!approval.acknowledged)
+  throw Error('送信結果が未確認の記録があります。同じ内容で再送してから読み取り直してください')
  const raw=memberRawText.value.trim()
- if(!raw)return
+ if(!raw)return false
  const reference=new Date()
  const structured=parseNamedExpenseBlocks(raw,reference)
  if(structured?.error){memberEntryError.value=structured.error;return}
@@ -571,12 +624,18 @@ function recognizeMemberText(fromImage=false){
     ?(fromImage?memberScanPaymentSource.value:memberImportPaymentSource.value):'cash'};applyMemberMerchantRule(draft);return draft})
  if(!drafts.length){memberEntryError.value='解析できる金額がありません。原文と金額を確認してください。';return}
  if(memberEntries.value.length&& !window.confirm('現在の未保存記録を読み取り結果で置き換えますか？'))return
+ await persistMemberDraft(drafts)
+ context.check()
  memberEntries.value=drafts
  memberEntryNotice.value=drafts.length+'件を読み取りました。保存する前に金額・日付・支払方法を確認してください。'
+ return true
+ }catch(e){if(context.current())memberEntryError.value=e.message;return false}
+ finally{if(context.current())memberEntryPending.value=false}
 }
 async function memberScanImage(event){
  const file=event.target?.files?.[0];if(event.target)event.target.value=''
- if(!file||memberOcrBusy.value)return
+ if(!file||memberOcrBusy.value||memberEntryPending.value||!memberDraftLoaded.value)return
+ const context=memberDraftContext()
  memberOcrBusy.value=true;memberEntryError.value='';memberOcrWarning.value=''
  memberOcrStatus.value='端末内OCR'
  const originalMode=memberScanMode.value
@@ -584,9 +643,11 @@ async function memberScanImage(event){
   if(memberAiEnabled.value){
    try{
     await refreshMemberAiQuota()
+    context.check()
     if(memberAiQuota.value&&Number(memberAiQuota.value.remaining)<=0)
      throw Error('本日のAI上限に達しました')
     const image=await compressReceiptImage(file,2000,1024*1024)
+    context.check()
     const body=new FormData()
     body.append('image',image,image.type==='image/jpeg'?'receipt.jpg':'receipt.webp')
     body.append('mode',originalMode)
@@ -594,32 +655,43 @@ async function memberScanImage(event){
      method:'POST',body,credentials:'same-origin',cache:'no-store'
     })
     const result=await response.json().catch(()=>({}))
+    context.check()
     if(!response.ok||result.ok!==true||result.engine!=='gemma4'||!result.text?.trim())
      throw Error(result.error||'AIの応答を確認できませんでした')
     memberRawText.value=result.text
     memberOcrStatus.value='Gemma 4'
    }catch(aiError){
+    context.check()
     memberOcrWarning.value='AIが使えないため端末内OCRへ切替：'+String(aiError.message||'通信エラー')
-    memberRawText.value=await ocrImage(file)
+    const text=await ocrImage(file)
+    context.check()
+    memberRawText.value=text
     memberOcrStatus.value='端末内OCR'
-   }finally{await refreshMemberAiQuota()}
+   }finally{if(context.current())await refreshMemberAiQuota()}
   }else{
-   memberRawText.value=await ocrImage(file)
+   const text=await ocrImage(file)
+   context.check()
+   memberRawText.value=text
    memberOcrStatus.value='端末内OCR'
   }
+  context.check()
   if(!memberRawText.value.trim())throw Error('文字が読み取れませんでした')
-  recognizeMemberText(true)
+  const recognized=await recognizeMemberText(true)
+  context.check()
+  if(!recognized)return
   if(originalMode==='receipt'&&memberEntries.value.length===1&&memberEntries.value[0].type==='expense'){
    const draft=memberEntries.value[0]
    try{
-    draft.receiptImage=await compressReceiptImage(file)
+    const image=await compressReceiptImage(file)
+    context.check()
+    draft.receiptImage=image
     draft.receiptFileName=file.name
     draft.showReceiptAttachment=true
-   }catch(e){memberOcrWarning.value='画像を添付できません：'+e.message}
+   }catch(e){context.check();memberOcrWarning.value='画像を添付できません：'+e.message}
   }
   memberInputMode.value='scan'
- }catch(e){memberEntryError.value='画像を読み取れませんでした：'+e.message}
- finally{memberOcrBusy.value=false}
+ }catch(e){if(context.current())memberEntryError.value='画像を読み取れませんでした：'+e.message}
+ finally{if(context.current())memberOcrBusy.value=false}
 }
 // Every displayed expense uses the same record editor. The selected source
 // determines the existing server-verified execution path, never just its label.
@@ -628,31 +700,46 @@ function safeSpend(entry){
  const amount=Number(entry.amount),merchant=String(entry.merchant||'').trim()
  const category=String(entry.category||'').trim(),note=String(entry.note||'').trim()
  if(entry.type!=='expense'||!/^20\d\d-\d\d-\d\d$/.test(entry.date)||
+  !Number.isFinite(Date.parse(entry.date+'T00:00:00Z'))||new Date(entry.date+'T00:00:00Z').toISOString().slice(0,10)!==entry.date||
   !Number.isSafeInteger(amount)||amount<1||amount>10000000||
   !merchant||merchant.length>120||!category||category.length>40||note.length>300)
   throw Error('金額・日付・店舗・カテゴリを確認してください')
  return {date:entry.date,time:String(entry.time||''),amount,merchant,category,note}
 }
 async function submitPaidExpense(choice,record){
- const entry=safeSpend(record),user=props.user.user_id
+ const context=memberDraftContext(),entry=safeSpend(record),user=context.user
  const snapshot=JSON.stringify({user,source:record.paymentSource,entry})
  if(pendingPaidEntry&&pendingPaidEntry.snapshot!==snapshot)
   throw Error('前回の送信結果が未確認です。元の内容で再試行してください')
  if(!pendingPaidEntry)pendingPaidEntry={snapshot,key:'member-spend:'+crypto.randomUUID(),
   requestId:null,acknowledged:false,receiptRef:null}
  const pending=pendingPaidEntry
+ if(choice.kind==='personal'&&!pending.requestId&&!pending.payload){
+  const account=choice.account,prepaid=account.account_kind==='prepaid'
+  const base={expected_user_id:user,idempotency_key:pending.key,
+   date:entry.date,amount_jpy:entry.amount,merchant:entry.merchant,
+   category:entry.category,note:entry.note}
+  // Account versions are part of the server's immutable payload digest.
+  // A lost prepare response must replay the original version after restart.
+  pending.path=prepaid?'prepaid-actions':'card-purchases'
+  pending.payload=prepaid?{...base,action:'spend',prepaid_account_id:account.account_id,
+   prepaid_version:account.version}:{...base,account_id:account.account_id,
+   account_version:account.version}
+ }
  // Retain the same replay key and submitted payload until the member draft
  // is atomically consumed. Clearing a key before removing its draft can cause
  // a duplicate if iOS closes the PWA between those two steps.
  await persistMemberDraft()
+ context.check()
  if(pending.acknowledged){
   if(!pending.receiptRef)throw Error('前回の受付番号が不明です。審査一覧を確認してください')
-  return {type:'pending',receiptRef:pending.receiptRef}
+  return {type:pending.applied===true?'applied':'pending',receiptRef:pending.receiptRef}
  }
  if(choice.kind==='shared'){
   const result=await sharedMutationRef.value?.submitEntry({
    ...entry,type:'expense',payment_source:choice.card.card_name
   })
+   context.check()
   if(!result?.proposalId)throw Error('共有カードの HomeFlow 審査受付を確認できません')
   pending.receiptRef='proposal:'+result.proposalId
   pending.acknowledged=true
@@ -663,17 +750,22 @@ async function submitPaidExpense(choice,record){
  const a=choice.account
  const prepaid=a.account_kind==='prepaid',path=prepaid?'prepaid-actions':'card-purchases'
  if(!pending.requestId){
-  const base={expected_user_id:user,idempotency_key:pending.key,
-   date:entry.date,amount_jpy:entry.amount,merchant:entry.merchant,
-   category:entry.category,note:entry.note}
-  const body=prepaid?{...base,action:'spend',
-   prepaid_account_id:a.account_id,prepaid_version:a.version}:{
-   ...base,account_id:a.account_id,account_version:a.version}
+  const body=pending.payload
+  if(pending.path!==path||body?.expected_user_id!==user||body.idempotency_key!==pending.key||
+    (prepaid?body.prepaid_account_id:body.account_id)!==a.account_id)
+   throw Error('決済の再送内容と本人の口座が一致しません')
   const result=await api(path,request(body))
+  context.check()
   const prepared=result.prepared
   if(!prepared?.request_id)throw Error('決済申請の準備結果が未確認です')
   pending.requestId=prepared.request_id
   await persistMemberDraft()
+  if(prepared.status==='applied'&&prepared.applied===true&&Number.isSafeInteger(prepared.entry_id)&&prepared.entry_id>0){
+   pending.receiptRef='request:'+pending.requestId
+   pending.acknowledged=true;pending.applied=true
+   await persistMemberDraft()
+   return {type:'applied',receiptRef:pending.receiptRef}
+  }
   if(prepared.status==='submitted_status_unknown'&&prepared.approval_id){
    pending.receiptRef='request:'+pending.requestId
    pending.acknowledged=true
@@ -684,6 +776,7 @@ async function submitPaidExpense(choice,record){
  }
  const response=await api(path+'/'+encodeURIComponent(pending.requestId)+'/submit',
   request({expected_user_id:user}))
+ context.check()
  if(response.applied!==false||response.status!=='submitted_status_unknown')
   throw Error('HomeFlow 承認依頼の受付を確認できません')
  pending.receiptRef='request:'+pending.requestId
@@ -693,6 +786,9 @@ async function submitPaidExpense(choice,record){
 }
 async function submitMemberFixedCost(item){
  if(memberEntryPending.value||busy.value)throw Error('別の操作が進行中です')
+ const context=memberDraftContext()
+ memberEntryPending.value=true
+ try{
  const choice=resolveMemberPayment(item.paymentSource,myAccounts.value,sharedCards.value)
  if(!choice)throw Error('支払方法を再確認してください。共有が解除されたカードは使用できません')
  const record={...newEntry(),type:'expense',amount:item.amount,category:item.category,
@@ -702,21 +798,25 @@ async function submitMemberFixedCost(item){
   result=await sharedMutationRef.value?.submitEntry(record)
   if(!result?.proposalId)throw Error('HomeFlow の申請受付を確認できません')
  }else result=await submitPaidExpense(choice,record)
- await refresh()
+ context.check()
  // A fixed-cost request has no entry-form draft. Consume the acknowledged
  // payment receipt in the same durable member snapshot before allowing a
  // new, intentional payment request.
  if(choice.kind==='personal'||choice.kind==='shared'){
   const previous=pendingPaidEntry
   pendingPaidEntry=null
-  try{await persistMemberDraft()}catch(e){pendingPaidEntry=previous;throw e}
+  try{await persistMemberDraft()}catch(e){if(context.current())pendingPaidEntry=previous;throw e}
  }
  if(result?.receiptRef?.startsWith('proposal:')||result?.proposalId)
   await sharedMutationRef.value?.clearAcknowledgedIntent()
+ context.check()
+ await refresh()
+ context.check()
  return result
+ }finally{if(context.current())memberEntryPending.value=false}
 }
 async function submitNeutralSpouseTransfer(record){
- const actor=props.user.user_id
+ const context=memberDraftContext(),actor=context.user
  if(record.type!=='transfer'||record.transferTarget!=='spouse')
   throw Error('配偶への資産移動だけを記録できます')
  // Keep the key on the unsent draft so a lost HTTP response never duplicates
@@ -724,6 +824,7 @@ async function submitNeutralSpouseTransfer(record){
  if(!record.neutralSpouseTransferKey)
   record.neutralSpouseTransferKey='neutral-spouse:'+crypto.randomUUID()
  await persistMemberDraft()
+ context.check()
  const entry={date:String(record.date||''),time:String(record.time||''),
   amount:Number(record.amount),type:'transfer',category:'投資・資産移動',
   merchant:'配偶への振替',note:String(record.note||'').trim(),
@@ -731,6 +832,7 @@ async function submitNeutralSpouseTransfer(record){
  const receipt=await api('shared-entries',request({
   expected_user_id:actor,idempotency_key:record.neutralSpouseTransferKey,entry
  }))
+ context.check()
  const row=receipt.action
  if(actor!==props.user.user_id||row?.creator_user_id!==actor||
   row?.state!=='active'||row?.entry?.type!=='transfer'||
@@ -746,9 +848,11 @@ async function submitMemberEntry(){
   memberEntryError.value='カテゴリの読み込みが必要です。再読み込みしてください';return
  }
  memberEntryPending.value=true;memberEntryError.value='';memberEntryNotice.value=''
- let sent=0,applied=0
+ const context=memberDraftContext()
+ let sent=0,applied=0,posted=0
  try{
   while(memberEntries.value.length){
+   context.check()
    const record=memberEntries.value[0]
    const choice=record.type==='expense'
     ?resolveMemberPayment(record.paymentSource,myAccounts.value,sharedCards.value)
@@ -759,6 +863,7 @@ async function submitMemberEntry(){
    // Persist the photo BEFORE the ledger is accepted. This is separate
    // from text-only draft storage and remains scoped to the verified user.
    if(record.type==='expense'&&record.receiptImage)await stageMemberReceipt(record)
+   context.check()
    await persistMemberDraft()
    let receiptRef=record.receiptSubmitRef||''
    if(receiptRef&&!record.receiptImage)
@@ -767,15 +872,18 @@ async function submitMemberEntry(){
     const result=record.transferTarget==='spouse'
      ?await submitNeutralSpouseTransfer(record)
      :await submitMemberPersonalTransfer({record,userId:props.user.user_id,
-       accounts:myAccounts.value,persistPending:()=>persistMemberDraft()})
+        accounts:myAccounts.value,persistPending:()=>{context.check();return persistMemberDraft()}})
+    context.check()
     applied++
     receiptRef=result.entryId?'entry:'+result.entryId:''
    }else if(!receiptRef&&(choice.kind==='shared'||choice.kind==='personal')){
     const result=await submitPaidExpense(choice,record)
-    if(result.type==='applied')applied++
+    context.check()
+    if(result.type==='applied')posted++
     receiptRef=result.receiptRef||''
    }else if(!receiptRef){
     const result=await sharedMutationRef.value?.submitEntry(record)
+    context.check()
     if(!result?.proposalId)throw Error('申請の受付を確認できません')
     receiptRef='proposal:'+result.proposalId
    }
@@ -788,14 +896,17 @@ async function submitMemberEntry(){
      await persistMemberDraft()
     }
     await bindMemberReceipt(record,receiptRef)
+    context.check()
     try{
      await saveMemberReceipt(record,receiptRef)
      imageConfirmed=true
-    }catch(e){noteMemberReceiptRetry(record,receiptRef,e)}
+     }catch(e){context.check();noteMemberReceiptRetry(record,receiptRef,e)}
+    context.check()
    }
    if(record.type==='expense'&&(record.bindRule||record.bindPaymentRule)){
-    try{await rememberMemberRule(record)}catch(e){memberRuleError.value='店舗ルールの保存に失敗しました：'+e.message}
+     try{await rememberMemberRule(record)}catch(e){context.check();memberRuleError.value='店舗ルールの保存に失敗しました：'+e.message}
    }
+   context.check()
    // Remove one draft only after the authenticated backend confirmed receipt.
    // A later failure leaves all unsent rows editable, not silently discarded.
    // Server receipt already confirmed: persist removal before another write.
@@ -803,27 +914,31 @@ async function submitMemberEntry(){
    const priorPaid=pendingPaidEntry
    if(choice.kind==='personal'||choice.kind==='shared')pendingPaidEntry=null
    try{await persistMemberDraft(memberEntries.value.slice(1))}
-   catch(e){pendingPaidEntry=priorPaid;throw e}
+   catch(e){if(context.current())pendingPaidEntry=priorPaid;throw e}
    memberEntries.value.shift();sent++
    if(imageConfirmed){
     try{
-     await removeMemberReceiptOutbox(props.user.user_id,props.user.household_id,
+      await removeMemberReceiptOutbox(context.user,context.household,
       record.receiptIdempotencyKey)
-    }catch(e){noteMemberReceiptRetry(record,receiptRef,e)}
+     }catch(e){context.check();noteMemberReceiptRetry(record,receiptRef,e)}
    }
+   context.check()
    if(receiptRef.startsWith('proposal:'))
     await sharedMutationRef.value?.clearAcknowledgedIntent()
   }
   memberEntryNotice.value=(applied?applied+'件の資産移動を記録しました。':'')+
-   (sent-applied?sent-applied+'件を HomeFlow 審査に送信しました。承認・入帳までは待入帳です。':'')
+   (posted?posted+'件の入帳済み支出を確認しました。':'')+
+   (sent-applied-posted?sent-applied-posted+'件を HomeFlow 審査に送信しました。承認・入帳までは待入帳です。':'')
   memberRawText.value=''
   await refresh()
+  context.check()
   tab.value='list'
  }catch(e){
+  if(!context.current())return
   memberEntryError.value=(sent?sent+'件の受付を確認済み。残り'+memberEntries.value.length+'件：':'')+
    (e.message||'申請を送信できません')
   await refresh().catch(()=>{})
- }finally{memberEntryPending.value=false}
+ }finally{if(context.current())memberEntryPending.value=false}
 }
 const ledgerEntries=computed(()=>{
  const byId=new Map(),drafts=[]
@@ -1300,7 +1415,8 @@ function openMemberInvestmentPlan(plan=null){
  target.openPlanEditor(plan)
 }
 async function refresh(){
- const ticket=++epoch,user=props.user.user_id
+ const ticket=++epoch,user=props.user.user_id,household=props.user.household_id
+ const current=()=>alive&&ticket===epoch&&user===props.user.user_id&&household===props.user.household_id
  // Keep the last verified snapshot while network requests are in flight.
  // Clearing all five panels on every refresh made the spouse PWA visibly flash.
  error.value=''
@@ -1314,7 +1430,7 @@ async function refresh(){
    api('personal-document-sbi?month='+encodeURIComponent(month.value)),
    api('personal-document-sbi?year='+encodeURIComponent(year.value))
   ])
-  if(!alive||ticket!==epoch||user!==props.user.user_id)return
+  if(!current())return
   if(personalSbiResult.scope!=='personal'||personalSbiResult.viewer_user_id!==user||
    personalYearResult.scope!=='personal'||personalYearResult.viewer_user_id!==user||
    !Array.isArray(personalSbiResult.items)||
@@ -1334,7 +1450,7 @@ async function refresh(){
   for(let page=0;nextPersonalOffset!==null&&page<100;page++){
    const further=await api('personal-document-sbi?month='+encodeURIComponent(month.value)+
     '&offset='+nextPersonalOffset)
-   if(!alive||ticket!==epoch||user!==props.user.user_id)return
+   if(!current())return
    if(further.scope!=='personal'||further.viewer_user_id!==user||
     !Array.isArray(further.items)||further.transfer_total_jpy!==personalSbiResult.transfer_total_jpy)
     throw Error('本人の資産移動履歴が更新されました。再読込してください')
@@ -1351,6 +1467,7 @@ async function refresh(){
    loadMemberMerchantRules(),reloadMemberReceipts(),loadMemberCategories(),
    reloadHouseholdReceipts(c.items||[],true)
   ])
+  if(!current())return
   monthlyReport.value={...d,
    transferTotal:Number(d.transferTotal||0)+personalSbiResult.transfer_total_jpy,
    transferCount:Number(d.transferCount||0)+personalSbiResult.transfer_count};
@@ -1368,15 +1485,15 @@ async function refresh(){
   try{
    const pending=await api('shared-mutation-requests?view=ledger&month='+
     encodeURIComponent(month.value))
-   if(ticket===epoch&&user===props.user.user_id){
+   if(current()){
     if(pending.ledger_scope!=='member_pending_only'||!Array.isArray(pending.items))
      throw Error('審査状態の検証に失敗しました')
     pendingMutations.value=pending.items
    }
   }catch(pendingError){
-   if(ticket===epoch)error.value='審査中の明細を確認できません：'+pendingError.message
+   if(current())error.value='審査中の明細を確認できません：'+pendingError.message
   }
- }catch(e){if(ticket===epoch)error.value=e.message}
+ }catch(e){if(current())error.value='表示を更新できませんでした：'+e.message}
 }
 function request(body,method='POST'){return {method,headers:{'content-type':'application/json'},body:JSON.stringify(body)}}
 async function createAccount(type,name){
@@ -1769,10 +1886,12 @@ watch(()=>[props.user.user_id,props.user.household_id],()=>{
  if(memberDraftTimer){clearTimeout(memberDraftTimer);memberDraftTimer=null}
  if(memberDraftLoaded.value)void queueMemberDraftWrite(memberDraftValue()).catch(()=>{})
  memberDraftEpoch++;memberDraftLoaded.value=false
+ memberEntryPending.value=false;memberEntryError.value='';memberEntryNotice.value='';memberReceiptError.value=''
+ memberOcrBusy.value=false;memberOcrStatus.value='';memberOcrWarning.value='';memberAiQuota.value=null
  closeMemberLedgerReceipt();pendingPaidEntry=null;memberEntries.value=[];memberReceipts.value=[]
  householdReceiptIndex.value=new Map();memberReceiptRetry.value=[];memberRawText.value=''
  label.value='';renameId.value='';void hydrateMemberDraft();void refresh()
-})
+},{flush:'sync'})
 watch([month,year],()=>void refresh())
 onMounted(()=>{
  void hydrateMemberDraft();void refresh();document.addEventListener('visibilitychange',foreground)
@@ -1866,17 +1985,24 @@ provide('kakeibo-member-income-categories',memberIncomeCategoryChoices)
 const memberRuleCategoryOptions=computed(()=>[...new Set([...memberExpenseCategoryChoices.value,...memberIncomeCategoryChoices.value])])
 async function selectMemberDraftReceipt(event,record){
  const file=event.target?.files?.[0];if(event.target)event.target.value=''
- if(!file||!record||memberEntryPending.value)return
+ if(!file||!record||memberEntryPending.value||!memberDraftLoaded.value)return
+ const context=memberDraftContext()
  try{
   if(record.receiptSubmitRef)throw Error('受付済みの画像は変更できません。まず再送を完了してください')
-  record.receiptImage=await compressReceiptImage(file)
+  const image=await compressReceiptImage(file)
+  context.check()
+  if(!memberEntries.value.includes(record))return
+  record.receiptImage=image
   record.receiptIdempotencyKey='receipt:'+crypto.randomUUID()
   record.receiptFileName=file.name;record.showReceiptAttachment=true
   memberEntryError.value=''
- }catch(e){memberEntryError.value='画像を添付できません：'+e.message}
+ }catch(e){if(context.current())memberEntryError.value='画像を添付できません：'+e.message}
 }
 async function clearMemberDraft(){
- if(!memberDraftLoaded.value)return
+ if(!memberDraftLoaded.value||memberEntryPending.value)return
+ const context=memberDraftContext()
+ memberEntryPending.value=true
+ try{
  if(pendingPaidEntry||
    memberEntries.value.some(row=>row.neutralSpouseTransferKey||row.memberAssetPending)){
   memberEntryError.value='送信結果が未確認の記録があります。重複を防ぐため削除を中止しました';return
@@ -1884,7 +2010,8 @@ async function clearMemberDraft(){
  let storedApproval
  try{storedApproval=await readMemberDeviceState(memberDraftOwner.userId,
   memberDraftOwner.householdId,'shared-inline')}
- catch(e){memberEntryError.value='申請状態を確認できないため下書きを削除しません：'+e.message;return}
+ catch(e){context.check();memberEntryError.value='申請状態を確認できないため下書きを削除しません：'+e.message;return}
+ context.check()
  if(storedApproval&&!storedApproval.acknowledged){
   memberEntryError.value='家庭明細の申請結果が未確認です。同じ内容で再送し、結果を確認してください';return
  }
@@ -1895,12 +2022,15 @@ async function clearMemberDraft(){
  const empty=memberDraftSnapshot({userId:memberDraftOwner.userId,
   householdId:memberDraftOwner.householdId,forms:[],rawText:'',inputMode:'manual'})
  try{await queueMemberDraftWrite(empty)}
- catch(e){memberEntryError.value='下書きを削除できません：'+e.message;return}
+ catch(e){context.check();memberEntryError.value='下書きを削除できません：'+e.message;return}
+ context.check()
  memberEntries.value=[];memberRawText.value='';memberEntryError.value=''
  if(storedApproval?.acknowledged)
   await sharedMutationRef.value?.clearAcknowledgedIntent().catch(e=>{
-   memberEntryError.value='確認済み申請の後片付けに失敗しました：'+e.message
+    if(context.current())memberEntryError.value='確認済み申請の後片付けに失敗しました：'+e.message
   })
+ }catch(e){if(context.current())memberEntryError.value=e.message}
+ finally{if(context.current())memberEntryPending.value=false}
 }
 provide('kakeibo-entry-input',{
  liveClockIso:computed(()=>new Date().toISOString()),todayLabel:memberTodayLabel,

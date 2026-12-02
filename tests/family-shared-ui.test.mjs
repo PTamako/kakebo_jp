@@ -97,7 +97,7 @@ test('both users share management and member input supports genuine OCR without 
  assert.match(finance,/if\(props\.memberView\)return false/)
  assert.match(app,/<OcrCapturePanel v-if="entryInputMode === 'scan'"/)
  assert.match(shared,/<EntryInputPage v-if="activeTab==='add'"/)
- assert.match(family,/memberRawText\.value=await ocrImage\(file\)/)
+ assert.match(family,/const text=await ocrImage\(file\)\s+context\.check\(\)\s+memberRawText\.value=text/)
  assert.match(family,/parseEntries\(raw,\[\],reference\)/)
  assert.match(family,/memberEntries\.value\.shift\(\);sent\+\+/)
  assert.doesNotMatch(family,/\/api\/entries\b/)

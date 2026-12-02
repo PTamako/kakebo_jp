@@ -77,6 +77,10 @@ try{
     page.setDefaultTimeout(10000)
     const errors=[]
     const cardEdits=[],cardAdds=[]
+    const alertWrites=[],alertSettings=new Map()
+    let failAlertRead=false,conflictCardSave=false
+    const defaultAlerts=name=>({name,alertId:null,enabled:false,lowerEnabled:true,lowerThresholdJpy:100000,
+      upperEnabled:true,upperThresholdJpy:300000,cycleStartMonth:10,cycleStartDay:11,version:0})
     const cards=[
       {name:'現金',is_default:1,is_archived:0,source_type:'standard',stat_group:'card',closing_day:null},
       {name:'テストカード',is_default:0,is_archived:0,source_type:'standard',stat_group:'card',closing_day:10},
@@ -102,6 +106,18 @@ try{
       }
       else if(p==='receipts'&&route.request().method()==='GET')data={ok:true,items:[]}
       else if(p==='payment-sources'&&route.request().method()==='GET')data=cards
+      else if(p==='credit-card-spending-alerts'&&route.request().method()==='GET'){
+        if(failAlertRead)return route.fulfill({status:503,contentType:'application/json',body:JSON.stringify({error:'通知設定を取得できません'})})
+        const name=u.searchParams.get('name')
+        data=alertSettings.get(name)||defaultAlerts(name)
+      }
+      else if(p==='credit-card-spending-alerts'&&route.request().method()==='POST'){
+        const body=route.request().postDataJSON(),prior=alertSettings.get(body.name)||defaultAlerts(body.name)
+        assert.equal(body.expectedVersion,prior.version,'alert saves must send the displayed version')
+        const saved={...body.settings,name:body.name,alertId:prior.alertId||'a'.repeat(32),version:prior.version+1}
+        alertWrites.push(body);alertSettings.set(body.name,saved)
+        data={ok:true,version:saved.version,settings:saved}
+      }
       else if(p==='payment-sources'&&route.request().method()==='POST'){
         const body=route.request().postDataJSON()
         cardAdds.push(body)
@@ -110,6 +126,8 @@ try{
       }
       else if(p==='payment-sources/update'&&route.request().method()==='POST'){
         const body=route.request().postDataJSON()
+        if(conflictCardSave)return route.fulfill({status:409,contentType:'application/json',
+          body:JSON.stringify({error:'通知設定が別の端末で変更されました。再読み込みしてください',code:'alert_version_conflict'})})
         cardEdits.push(body)
         const card=cards.find(c=>c.name===body.oldName)
         if(card){
@@ -119,6 +137,15 @@ try{
           if(body.closingDay!==undefined)card.closing_day=body.closingDay
         }
         data={ok:true,changed:true,name:body.name}
+        const prior=alertSettings.get(body.oldName)||defaultAlerts(body.oldName)
+        if(body.alertSettings){
+          assert.equal(body.alertExpectedVersion,prior.version)
+          const saved={...body.alertSettings,name:body.name,alertId:prior.alertId||'a'.repeat(32),version:prior.version+1}
+          alertSettings.delete(body.oldName);alertSettings.set(body.name,saved)
+          data.alertSettings=saved
+        }else if(alertSettings.has(body.oldName)){
+          alertSettings.delete(body.oldName);alertSettings.set(body.name,{...prior,name:body.name})
+        }
       }
       else if(p==='category-source')data=[
         {category:'日用品',display_name:'日用品',entry_type:'expense',is_default:1,icon:'daily',sort_order:1},
@@ -207,6 +234,61 @@ try{
     assert.equal(cardEdits[0].statGroup,'points')
     assert.equal(cardEdits[0].closingDay,15)
     assert.deepEqual(cardEdits[0].expected,{sourceType:'standard',statGroup:'card',closingDay:10,isArchived:0})
+    // Exercise the real credit-card editor; all finance writes here are local mocks.
+    await cardPicker.click()
+    await page.getByRole('dialog',{name:'管理するカード'}).getByRole('searchbox').fill('サンプルカード1')
+    await page.getByRole('dialog',{name:'管理するカード'}).getByRole('option',{name:'サンプルカード1',exact:true}).click()
+    failAlertRead=true
+    await page.getByRole('button',{name:'カードを編集'}).click()
+    await cardEditor.waitFor()
+    await cardEditor.getByText(/利用額通知を読み込めません/).waitFor()
+    await cardEditor.getByRole('textbox',{name:'カード名'}).fill('通知テストカード')
+    await cardEditor.getByRole('button',{name:'保存',exact:true}).click()
+    await cardEditor.waitFor({state:'hidden'})
+    assert.equal(alertWrites.length,0,'failed read must not overwrite unknown alert preferences')
+    assert.equal(cardEdits.at(-1).alertSettings,undefined,'metadata may save without unknown alert preferences')
+    failAlertRead=false
+    await page.getByRole('button',{name:'カードを編集'}).click()
+    const enabled=cardEditor.getByRole('checkbox',{name:'通知を有効にする'})
+    const lower=cardEditor.getByRole('spinbutton',{name:/下限/})
+    const upper=cardEditor.getByRole('spinbutton',{name:/上限/})
+    await enabled.waitFor()
+    assert.equal(await cardEditor.getByRole('button',{name:'保存',exact:true}).isDisabled(),true,'unchanged alerts should not make the editor dirty')
+    await enabled.check();await lower.fill('120000');await upper.fill('')
+    await cardEditor.getByRole('button',{name:'保存',exact:true}).click()
+    await cardEditor.waitFor({state:'hidden'})
+    assert.equal(alertWrites.at(-1).settings.lowerEnabled,true)
+    assert.equal(alertWrites.at(-1).settings.upperEnabled,false,'blank upper threshold should remain disabled')
+    await page.getByRole('button',{name:'カードを編集'}).click()
+    assert.equal(await lower.inputValue(),'120000');assert.equal(await upper.inputValue(),'')
+    await enabled.uncheck();await cardEditor.getByRole('button',{name:'保存',exact:true}).click()
+    await cardEditor.waitFor({state:'hidden'})
+    await page.getByRole('button',{name:'カードを編集'}).click()
+    assert.equal(await enabled.isChecked(),false)
+    assert.equal(await lower.inputValue(),'120000','disabling notifications must preserve the lower threshold after reload')
+    assert.equal(await upper.inputValue(),'','the unused threshold must not silently re-enable')
+    await enabled.check();await cardEditor.getByRole('button',{name:'保存',exact:true}).click()
+    await cardEditor.waitFor({state:'hidden'})
+    await page.getByRole('button',{name:'カードを編集'}).click()
+    await cardEditor.getByRole('textbox',{name:'カード名'}).fill('通知テストカード修正')
+    await lower.fill('130000')
+    const beforeAlertWrites=alertWrites.length,beforeCardEdits=cardEdits.length
+    conflictCardSave=true
+    await cardEditor.getByRole('button',{name:'保存',exact:true}).click()
+    await cardEditor.getByRole('alert').filter({hasText:/別の端末で変更/}).waitFor()
+    assert.equal(cardEdits.length,beforeCardEdits,'a stale save must not change metadata')
+    assert.equal(alertWrites.length,beforeAlertWrites,'combined save must not post alerts separately')
+    assert.equal(await cardEditor.getByRole('textbox',{name:'カード名'}).inputValue(),'通知テストカード修正','conflict should retain the editable draft')
+    conflictCardSave=false
+    await cardEditor.getByRole('button',{name:'保存',exact:true}).click()
+    await cardEditor.waitFor({state:'hidden'})
+    assert.equal(cardEdits.length,beforeCardEdits+1,'combined metadata/alerts save should use one request')
+    assert.equal(cardEdits.at(-1).alertSettings.lowerThresholdJpy,130000)
+    assert.equal(alertWrites.length,beforeAlertWrites)
+    await page.getByRole('button',{name:'カードを編集'}).click()
+    assert.equal(await lower.inputValue(),'130000')
+    await cardEditor.getByRole('button',{name:'閉じる'}).click()
+    await cardEditor.waitFor({state:'hidden'})
     await page.getByRole('button',{name:'カードを追加'}).click()
     const addEditor=page.getByRole('dialog',{name:'カードを追加',exact:true})
     await addEditor.waitFor()

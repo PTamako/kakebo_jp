@@ -119,10 +119,11 @@ test('private credit-card spending projection is owner-scoped and read-only',asy
   return {bind(...args){this.args=args;return this},
    async first(){
     if(sql.includes('homeflow_identity_links'))return {ok:1}
-    if(sql.includes('SUM(amount)'))return {amount:125000}
     throw Error('unexpected first query')
    },
-   async all(){return {results:[{payment_source:'楽天カード',enabled:1,lower_enabled:1,
+   async all(){
+    if(sql.includes('SUM(e.amount)'))return {results:[{alert_id:'a'.repeat(32),amount:125000}]}
+    return {results:[{payment_source:'楽天カード',alert_id:'a'.repeat(32),enabled:1,lower_enabled:1,
     lower_threshold_jpy:100000,upper_enabled:1,upper_threshold_jpy:300000,
     cycle_start_month:10,cycle_start_day:11,version:2,name:'楽天カード'}]}}
   }
@@ -135,5 +136,7 @@ test('private credit-card spending projection is owner-scoped and read-only',asy
  assert.equal(data.items[0].amount,125000)
  assert.equal(data.items[0].periodStart,'2026-10-11')
  assert.equal(data.items[0].periodEnd,'2027-10-10')
+ assert.equal(data.items[0].alertId,'a'.repeat(32))
+ assert.equal(queries.length,3)
  assert.ok(queries.every(query=>/^SELECT/i.test(query)))
 })

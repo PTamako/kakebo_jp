@@ -2,6 +2,8 @@
 import {computed,nextTick,onBeforeUnmount,ref,watch} from 'vue'
 import MobileChoiceSegments from './MobileChoiceSegments.vue'
 import MobileChoiceSheet from './MobileChoiceSheet.vue'
+import {creditCardAlertDefaults,creditCardAlertDraft,validCreditCardAlertSettings,
+ sameCreditCardAlertSettings,validCreditCardAlertAnchor,validPaymentSourceName} from './credit-card-alert-settings.js'
 
 const props=defineProps({
   mode:{type:String,default:''},
@@ -59,46 +61,20 @@ const detailsDirty=computed(()=>{
   return !!saved&&(normalizedName.value!==saved.name||sourceType.value!==saved.sourceType||
     statGroup.value!==saved.statGroup||(canEditClosing.value&&closingDay.value!==saved.effectiveClosingDay))
 })
-const alertDraft=computed(()=>{
- const lower=lowerThreshold.value===''?0:Number(lowerThreshold.value)
- const upper=upperThreshold.value===''?0:Number(upperThreshold.value)
- return {enabled:alertEnabled.value,lowerEnabled:alertEnabled.value&&lower>0,
-  lowerThresholdJpy:lower>0?lower:0,upperEnabled:alertEnabled.value&&upper>0,
-  upperThresholdJpy:upper>0?upper:0,cycleStartMonth:Number(cycleStartMonth.value),
-  cycleStartDay:Number(cycleStartDay.value)}
-})
-const alertValid=computed(()=>{
- const x=alertDraft.value
- const validCycle=Number.isInteger(x.cycleStartMonth)&&x.cycleStartMonth>=1&&x.cycleStartMonth<=12&&
-  Number.isInteger(x.cycleStartDay)&&x.cycleStartDay>=1&&x.cycleStartDay<=31&&
-  x.cycleStartDay<=new Date(2024,x.cycleStartMonth,0).getDate()
- if(!alertEnabled.value)return validCycle
- return validCycle&&(x.lowerEnabled||x.upperEnabled)&&
-  (!x.lowerEnabled||Number.isSafeInteger(x.lowerThresholdJpy)&&x.lowerThresholdJpy<=100000000)&&
-  (!x.upperEnabled||Number.isSafeInteger(x.upperThresholdJpy)&&x.upperThresholdJpy<=100000000)&&
-  (!x.lowerEnabled||!x.upperEnabled||x.lowerThresholdJpy<x.upperThresholdJpy)
-})
-const alertDirty=computed(()=>{
- if(!isEdit.value||sourceType.value!=='standard'||statGroup.value!=='card')return false
- const saved=props.alertSettings||{enabled:false,lowerEnabled:false,lowerThresholdJpy:100000,
-  upperEnabled:false,upperThresholdJpy:300000,cycleStartMonth:10,cycleStartDay:11}
- const x=alertDraft.value
- return !!saved&&(!!saved.enabled!==x.enabled||!!saved.lowerEnabled!==x.lowerEnabled||
-  Number(saved.lowerThresholdJpy??100000)!==x.lowerThresholdJpy||
-  !!saved.upperEnabled!==x.upperEnabled||Number(saved.upperThresholdJpy??300000)!==x.upperThresholdJpy||
-  Number(saved.cycleStartMonth??10)!==x.cycleStartMonth||
-  Number(saved.cycleStartDay??11)!==x.cycleStartDay)
-})
+const alertsAvailable=computed(()=>isEdit.value&&!isSpecial.value&&sourceType.value==='standard'&&
+ statGroup.value==='card'&&props.alertSettings?.name===props.cardName&&!props.alertLoading&&!props.alertError)
+const alertDraft=computed(()=>creditCardAlertDraft({enabled:alertEnabled.value,lower:lowerThreshold.value,
+ upper:upperThreshold.value,month:cycleStartMonth.value,day:cycleStartDay.value}))
+const alertValid=computed(()=>!alertsAvailable.value||validCreditCardAlertSettings(alertDraft.value))
+const alertDirty=computed(()=>alertsAvailable.value&&!sameCreditCardAlertSettings(props.alertSettings,alertDraft.value))
 const cycleRangeLabel=computed(()=>{
  const m=Number(cycleStartMonth.value),d=Number(cycleStartDay.value)
- if(!Number.isInteger(m)||m<1||m>12||!Number.isInteger(d)||d<1||d>31)return ''
- const next=new Date(2025,m-1,Math.min(d,new Date(2025,m,0).getDate()))
- const end=new Date(next.getTime()-86400000)
- return '毎年 '+m+'/'+d+' ～ 翌年 '+(end.getMonth()+1)+'/'+end.getDate()
+ if(!validCreditCardAlertAnchor(m,d))return ''
+ return '毎年 '+m+'/'+d+' 開始、翌年の開始日の前日まで'+(m===2&&d===29?'（平年は2/28開始）':'')
 })
 const dirty=computed(()=>detailsDirty.value||shareChanges.value.length>0||alertDirty.value)
 const valid=computed(()=>{
-  if(!normalizedName.value||normalizedName.value.length>80)return false
+  if(!validPaymentSourceName(normalizedName.value))return false
   if(!isEdit.value&&props.paymentSources.includes(normalizedName.value))return false
   if(isEdit.value&&normalizedName.value!==props.cardName&&props.paymentSources.includes(normalizedName.value))return false
   return (!isEdit.value||!!original.value)&&alertValid.value
@@ -112,10 +88,10 @@ function resetDraft(){
     sourceType.value=card.source_type||'standard'
     statGroup.value=card.stat_group||'card'
     closingDay.value=props.closingDay||'末日'
-    const alerts=props.alertSettings||{}
+    const alerts=props.alertSettings||creditCardAlertDefaults()
     alertEnabled.value=!!alerts.enabled
-    lowerThreshold.value=String(alerts.lowerThresholdJpy??100000)
-    upperThreshold.value=String(alerts.upperThresholdJpy??300000)
+    lowerThreshold.value=alerts.lowerEnabled?String(alerts.lowerThresholdJpy):''
+    upperThreshold.value=alerts.upperEnabled?String(alerts.upperThresholdJpy):''
     cycleStartMonth.value=Number(alerts.cycleStartMonth??10)
     cycleStartDay.value=Number(alerts.cycleStartDay??11)
     original.value={
@@ -168,7 +144,8 @@ async function save(){
   try{
     const payload={mode:props.mode,name:normalizedName.value,
       sourceType:sourceType.value,statGroup:statGroup.value,
-      alertSettings:alertDraft.value,alertSettingsChanged:alertDirty.value}
+      alertSettings:alertDraft.value,alertSettingsChanged:alertDirty.value,
+      alertExpectedVersion:props.alertSettings?.version}
     if(isEdit.value){
       payload.oldName=props.cardName
       payload.detailsChanged=detailsDirty.value
@@ -271,6 +248,7 @@ onBeforeUnmount(()=>{
                   maxlength="80" type="text" autocomplete="off" enterkeyhint="done"
                   :placeholder="isEdit?'カード名':'例：Suica、楽天カード'" aria-label="カード名" />
               </label>
+              <p v-if="normalizedName&&!validPaymentSourceName(normalizedName)" class="card-editor-hint" role="alert">カード名は80文字以内で、改行・タブなどの制御文字を使わずに入力してください。</p>
               <div v-if="!isSpecial" class="card-editor-field">
                 <span>種類</span>
                 <MobileChoiceSegments v-model="sourceType" label="カードの種類"
@@ -299,40 +277,40 @@ onBeforeUnmount(()=>{
               </div>
               <p v-if="isEdit&&shareError" role="status" class="card-editor-error">{{shareError}}</p>
               <p v-if="isEdit&&alertError" role="status" class="card-editor-error">{{alertError}}</p>
-              <section v-if="isEdit&&alertSettings&&!isSpecial&&sourceType==='standard'&&statGroup==='card'"
+              <section v-if="alertsAvailable"
                 class="card-spending-alert-settings">
                 <div class="card-alert-heading">
-                  <strong>信用卡消费金额提醒</strong>
+                  <strong>クレジットカードの利用額通知</strong>
                   <label class="card-alert-toggle">
                     <input v-model="alertEnabled" type="checkbox" :disabled="saving||busy||alertLoading" />
-                    <span>启用提醒</span>
+                    <span>通知を有効にする</span>
                   </label>
                 </div>
-                <p class="card-editor-hint">按本周期内已记账的信用卡消费累计金额计算，不包含充值、还款等资产转移；不需要的某一档提醒留空即可。</p>
+                <p class="card-editor-hint">期間開始日から本日までの記帳済み支出を集計します。チャージ・返済などの資金移動は含みません。不要な通知の金額は空欄にできます。通知をオフにしても金額と期間は保存されます。</p>
                 <label class="card-editor-field">
-                  <span>消费下限（达到后提醒，日元）</span>
+                  <span>下限（到達時に通知・円）</span>
                   <input v-model="lowerThreshold" type="number" min="1" max="100000000"
                     inputmode="numeric" :disabled="saving||busy||alertLoading||!alertEnabled"
-                    placeholder="例如：100000" />
+                    placeholder="例：100000" />
                 </label>
                 <label class="card-editor-field">
-                  <span>消费上限（达到后提醒，日元）</span>
+                  <span>上限（到達時に通知・円）</span>
                   <input v-model="upperThreshold" type="number" min="1" max="100000000"
                     inputmode="numeric" :disabled="saving||busy||alertLoading||!alertEnabled"
-                    placeholder="例如：300000" />
+                    placeholder="例：300000" />
                 </label>
                 <div class="card-alert-cycle">
-                  <span>年度统计周期</span>
+                  <span>年間の集計期間</span>
                   <div class="card-alert-cycle-inputs">
-                    <label>开始月 <input v-model.number="cycleStartMonth" type="number" min="1" max="12"
+                    <label>開始月 <input v-model.number="cycleStartMonth" type="number" min="1" max="12"
                       :disabled="saving||busy||alertLoading||!alertEnabled" /></label>
-                    <label>开始日 <input v-model.number="cycleStartDay" type="number" min="1" max="31"
+                    <label>開始日 <input v-model.number="cycleStartDay" type="number" min="1" max="31"
                       :disabled="saving||busy||alertLoading||!alertEnabled" /></label>
                   </div>
-                  <small>{{cycleRangeLabel}}（每年自动滚动）</small>
+                  <small>{{cycleRangeLabel}}（毎年自動更新）</small>
                 </div>
                 <p v-if="alertEnabled&&!alertValid" role="alert" class="card-editor-error">
-                  请至少填写一个大于0的阈值；同时设置上下限时，下限必须小于上限，周期日期也要有效。
+                  1〜100,000,000円の整数を少なくとも一方に入力してください。下限は上限より小さく、開始日は有効な日付にしてください。
                 </p>
               </section>
               <p v-if="error" class="card-editor-error" role="alert">{{error}}</p>

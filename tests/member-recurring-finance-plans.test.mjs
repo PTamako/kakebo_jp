@@ -9,7 +9,8 @@ const owner='11111111-1111-4111-8111-111111111111'
 const member='22222222-2222-4222-8222-222222222222'
 const hh='primary',bank='b'.repeat(32),sec='c'.repeat(32)
 const origin='https://kakeibo.example.test/api/family-finance/member-recurring-plans'
-function fixture(){
+function fixture(t){
+ t.mock.method(Date,'now',()=>Date.parse('2026-11-15T03:00:00Z'))
  const sql=new DatabaseSync(':memory:')
  sql.exec('PRAGMA foreign_keys=ON')
  for(const path of ['schema.sql','migrations/0001_support_tables.sql',
@@ -63,8 +64,8 @@ function fixture(){
  const count=t=>sql.prepare('SELECT COUNT(*) n FROM '+t).get().n
  return {sql,env,u,admin,form,api,count,close(){sql.close()}}
 }
-test('member-owned fixed fee mirrors actual manual recurring_plans row, freezes terms, and prevents old scheduler duplicate entry',async()=>{
- const f=fixture()
+test('member-owned fixed fee mirrors actual manual recurring_plans row, freezes terms, and prevents old scheduler duplicate entry',async t=>{
+ const f=fixture(t)
  try{
   const first=await f.api(f.form('fixed_cost'))
   assert.equal(first.status,201,JSON.stringify(first))
@@ -88,6 +89,7 @@ test('member-owned fixed fee mirrors actual manual recurring_plans row, freezes 
   assert.equal(f.count('family_member_recurring_plans'),1)
   const change=await f.api({...f.form('fixed_cost'),amount_jpy:6000})
   assert.equal(change.status,409)
+  Date.now.mock.mockImplementation(()=>Date.parse('2026-11-15T03:00:01Z'))
   const revoke=await f.api({expected_user_id:member,confirm_resource_id:r.plan_resource_id},
    ['member-recurring-plans',r.plan_resource_id,'revoke'])
   assert.equal(revoke.status,200)
@@ -95,8 +97,8 @@ test('member-owned fixed fee mirrors actual manual recurring_plans row, freezes 
   assert.throws(()=>f.sql.prepare("UPDATE family_member_recurring_plans SET status='active'").run(),/CANNOT_REAUTHORIZE/)
  }finally{f.close()}
 })
-test('new per-member SBI plan has stable financial bank/securities owner without overwriting global investment_plans',async()=>{
- const f=fixture()
+test('new per-member SBI plan has stable financial bank/securities owner without overwriting global investment_plans',async t=>{
+ const f=fixture(t)
  try{
   const sbi=await f.api(f.form('sbi_tsumitate'))
   assert.equal(sbi.status,201,JSON.stringify(sbi))
@@ -115,8 +117,8 @@ test('new per-member SBI plan has stable financial bank/securities owner without
  }finally{f.close()}
 })
 
-test('member frozen plan submits signed HMAC to real HomeFlow-only policy route, never becomes a ledger row',async()=>{
- const f=fixture()
+test('member frozen plan submits signed HMAC to real HomeFlow-only policy route, never becomes a ledger row',async t=>{
+ const f=fixture(t)
  try{
   const p=(await f.api(f.form('fixed_cost'))).data.plan
   const secret='6'.repeat(64)
@@ -158,8 +160,8 @@ test('member frozen plan submits signed HMAC to real HomeFlow-only policy route,
  }finally{f.close()}
 })
 
-test('new personal tsumitate plan never creates an owner approval request',async()=>{
- const f=fixture()
+test('new personal tsumitate plan never creates an owner approval request',async t=>{
+ const f=fixture(t)
  try{
   const plan=(await f.api(f.form('sbi_tsumitate'))).data.plan
   const response=await f.api({
@@ -168,5 +170,31 @@ test('new personal tsumitate plan never creates an owner approval request',async
   assert.equal(response.status,410)
   assert.equal(response.data.code,'RECURRING_PLAN_OWNER_REVIEW_RETIRED')
   assert.equal(f.count('entries'),0)
+ }finally{f.close()}
+})
+
+test('a lost response replays the original recurring plan after month rollover and account changes',async t=>{
+ const f=fixture(t)
+ try{
+  const body=f.form('fixed_cost')
+  const created=await f.api(body)
+  assert.equal(created.status,201,JSON.stringify(created))
+  Date.now.mock.mockImplementation(()=>Date.parse('2026-12-01T00:00:00Z'))
+  f.sql.prepare('UPDATE family_financial_accounts SET version=version+1,is_archived=1 WHERE account_id=?').run(bank)
+  const replay=await f.api(body)
+  assert.equal(replay.status,200,JSON.stringify(replay))
+  assert.equal(replay.data.replayed,true)
+  assert.equal(replay.data.plan.plan_resource_id,created.data.plan.plan_resource_id)
+  assert.equal(f.count('family_member_recurring_plans'),1)
+  assert.equal(f.count('recurring_plans'),1)
+  assert.equal(f.count('entries'),0)
+  const changed=await f.api({...body,amount_jpy:6000})
+  assert.equal(changed.status,409)
+  assert.equal(changed.data.code,'RECURRING_PLAN_IDEMPOTENCY_CONFLICT')
+  const newPastPlan=await f.api({...body,idempotency_key:'new-plan-with-past-start-month'})
+  assert.equal(newPastPlan.status,400)
+  const newArchivedPlan=await f.api({...body,idempotency_key:'new-plan-with-archived-account',start_month:'2026-12'})
+  assert.equal(newArchivedPlan.status,409)
+  assert.equal(newArchivedPlan.data.code,'RECURRING_PLAN_ACCOUNT_CAS_CHANGED')
  }finally{f.close()}
 })

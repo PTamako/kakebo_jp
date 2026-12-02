@@ -6,6 +6,7 @@ on:
       - 'tests/homeflow-ledger.test.mjs'
       - 'workers/homeflow-service-bridge.js'
       - 'functions/api/credit-card-spending-alerts.js'
+      - 'src/credit-card-alert-settings.js'
       - 'migrations/0113_credit_card_spending_alerts.sql'
       - 'tests/credit-card-spending-alerts.test.mjs'
       - 'wrangler.homeflow-bridge.toml'

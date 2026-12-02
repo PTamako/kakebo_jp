@@ -21,7 +21,8 @@ async function read(req,url){
  if(req.headers.get('origin')!==url.origin||req.headers.get('content-type')?.split(';')[0]?.trim().toLowerCase()!=='application/json')return null;
  try{const t=await req.text();return t.length<=2100?JSON.parse(t):null}catch{return null}
 }
-const date=s=>typeof s==='string'&&/^20\d\d-\d\d-\d\d$/.test(s)&&new Date(s+'T00:00:00Z').toISOString().slice(0,10)===s;
+const date=s=>typeof s==='string'&&/^20\d\d-\d\d-\d\d$/.test(s)&&
+ Number.isFinite(Date.parse(s+'T00:00:00Z'))&&new Date(s+'T00:00:00Z').toISOString().slice(0,10)===s;
 const entryKeys=['date','time','amount','type','category','merchant','note'];
 function cleanEntry(x,allowCashSelection=false){
  const paid=exact(x,[...entryKeys,'payment_source']);
@@ -88,6 +89,15 @@ async function prepare(req,e,url,u){
  // never converted into a pending owner review by an old cached PWA.
  if(x.operation==='create'&&entry?.type==='transfer')
   return fail('NEUTRAL_SPOUSE_TRANSFER_NO_OWNER_REVIEW',410);
+ // Return only this authenticated member's exact original intent before
+ // mutable resource versions or card grants are checked for a new request.
+ const payload={operation:x.operation,resource_id:x.resource_id,expected_version:x.expected_version,entry};
+ const raw=JSON.stringify(payload),sha=await digest(raw);
+ const scope=await digest([u.household_id,u.user_id,'shared-mutation',x.idempotency_key].join('\0'));
+ const prev=await e.DB.prepare('SELECT * FROM family_shared_mutation_intents WHERE idempotency_hash=?')
+  .bind(scope).first();
+ if(prev)return prev.payload_sha256===sha&&prev.requester_user_id===u.user_id&&prev.household_id===u.household_id?
+  json({ok:true,prepared:shape(prev),replayed:true}):fail('SHARED_MUTATION_IDEMPOTENCY_CONFLICT');
  const personalPayment=entry?.payment_source&&
   /^(?:cc|prepaid):[a-f0-9]{32}$/.test(entry.payment_source);
  if(personalPayment){
@@ -169,13 +179,6 @@ async function prepare(req,e,url,u){
    }
   }
  }
- const payload={operation:x.operation,resource_id:x.resource_id,expected_version:x.expected_version,entry};
- const raw=JSON.stringify(payload),sha=await digest(raw);
- const scope=await digest([u.household_id,u.user_id,'shared-mutation',x.idempotency_key].join('\0'));
- const prev=await e.DB.prepare('SELECT * FROM family_shared_mutation_intents WHERE idempotency_hash=?')
-  .bind(scope).first();
- if(prev)return prev.payload_sha256===sha&&prev.requester_user_id===u.user_id&&prev.household_id===u.household_id?
-  json({ok:true,prepared:shape(prev),replayed:true}):fail('SHARED_MUTATION_IDEMPOTENCY_CONFLICT');
  const proposal=fresh(),at=Date.now(),cipher=await seal(e,proposal,raw);
  try{
   const res=await e.DB.prepare('INSERT INTO family_shared_mutation_intents '+

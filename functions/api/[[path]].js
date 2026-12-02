@@ -21,7 +21,9 @@ import { validateLedgerTextFields } from './ledger-input-validation.js'
 import { getCardBillSnapshots } from './card-bill-snapshots.js'
 import { handleR2Receipts } from './r2-receipts.js'
 import {verifyLegacyOwner} from './legacy-owner-guard.js'
-import {handleCreditCardAlertSettings} from './credit-card-spending-alerts.js'
+import {handleCreditCardAlertSettings,prepareCreditCardAlertWrite,readCreditCardAlertSettings,
+ creditCardAlertWriteConflict} from './credit-card-spending-alerts.js'
+import {validPaymentSourceName} from '../../src/credit-card-alert-settings.js'
 import {handleVariableRecurring} from './variable-recurring.js'
 import {ledgerRecorderColumns,ledgerRecorderJoins} from './ledger-recorder.js'
 const readLedgerWithOptionalRecorder=async(db,joinedSql,legacySql,args)=>{
@@ -739,7 +741,7 @@ export async function onRequest({ request, env, params }) {
       const body = await request.json()
       const name = typeof body?.name === 'string' ? body.name.trim() : ''
       const closingDay = body?.closingDay ?? null
-      if (!name || name.length > 80 ||
+      if (!validPaymentSourceName(name) ||
           (closingDay !== null && (!Number.isInteger(closingDay) || closingDay < 0 || closingDay > 31)))
         return json({error:'復元するカード設定を確認してください'},400)
       // Insert name and closing day atomically; no later update may replace a
@@ -773,7 +775,7 @@ export async function onRequest({ request, env, params }) {
     if (a === 'payment-sources' && !b && m === 'POST') {
       const body = await request.json()
       const name = typeof body?.name === 'string' ? body.name.trim() : ''
-      if (!name || name.length > 80) return json({ error: 'カード名を確認してください' }, 400)
+      if (!validPaymentSourceName(name)) return json({ error: 'カード名は80文字以内で、改行・タブなどの制御文字を使わずに入力してください' }, 400)
       const kind=body.sourceType||'standard'
       const statGroup=body.statGroup||'card'
       if(!['standard','prepaid'].includes(kind)||!['card','points'].includes(statGroup)||(name==='現金' && statGroup!=='card'))return json({error:'カード種別・集計区分を確認してください'},400)
@@ -945,7 +947,10 @@ export async function onRequest({ request, env, params }) {
       const kind=body?.sourceType,group=body?.statGroup,expected=body?.expected
       const changedClosing=Object.prototype.hasOwnProperty.call(body||{},'closingDay')
       const day=body?.closingDay
-      if(!oldName||!newName||oldName.length>80||newName.length>80||
+      if(!validPaymentSourceName(newName))
+        return json({error:'カード名は80文字以内で、改行・タブなどの制御文字を使わずに入力してください'},400)
+      // Allow an old invalid name as the lookup key so it can be repaired.
+      if(!oldName||oldName.length>80||
         !['standard','prepaid'].includes(kind)||!['card','points'].includes(group)||
         (changedClosing&&(!Number.isInteger(day)||day<0||day>31))||
         !expected||!['standard','prepaid'].includes(expected.sourceType)||
@@ -976,7 +981,14 @@ export async function onRequest({ request, env, params }) {
         await db.prepare("SELECT 1 FROM entries WHERE type='transfer' AND transfer_target=?1 LIMIT 1")
           .bind('prepaid:'+oldName).first())
         return json({error:'チャージ履歴があるため通常カードに変更できません'},409)
-      if(oldName===newName&&current.source_type===kind&&(current.stat_group||'card')===group&&
+      const hasAlerts=Object.prototype.hasOwnProperty.call(body,'alertSettings')
+      if(hasAlerts&&(kind!=='standard'||group!=='card'))return json({error:'信用カードの通知設定を確認してください'},400)
+      const alertWrite=hasAlerts?await prepareCreditCardAlertWrite(db,{
+        name:oldName,settings:body.alertSettings,expectedVersion:body.alertExpectedVersion,
+        ownerProof,cardExpected:{...expected,newName}
+      }):null
+      if(alertWrite?.error)return alertWrite.error
+      if(!hasAlerts&&oldName===newName&&current.source_type===kind&&(current.stat_group||'card')===group&&
         (!changedClosing||current.closing_day===day))return json({ok:true,changed:false,changes:0})
       const guard="EXISTS(SELECT 1 FROM payment_sources ps WHERE "+
         "ps.name=?2 AND ps.source_type=?3 AND COALESCE(ps.stat_group,'card')=?4 "+
@@ -986,6 +998,7 @@ export async function onRequest({ request, env, params }) {
         "SELECT 1 FROM entries WHERE type='transfer' AND transfer_target='prepaid:'||?2)))"
       const args=[newName,oldName,expected.sourceType,expected.statGroup,expected.closingDay,expected.isArchived,kind]
       const statements=[]
+      if(alertWrite)statements.push(alertWrite.statement)
       if(oldName!==newName){
         statements.push(
           db.prepare('UPDATE merchant_rules SET payment_source=?1 WHERE payment_source=?2 AND '+guard).bind(...args),
@@ -1018,8 +1031,10 @@ export async function onRequest({ request, env, params }) {
       try{
         const result=await db.batch(statements)
         if(!result.at(-1)?.meta?.changes)return json({error:'カード設定が更新されています。再読み込みしてください'},409)
-        return json({ok:true,changed:true,changes:oldName===newName?0:(result[1]?.meta?.changes||0),name:newName})
+        return json({ok:true,changed:true,changes:oldName===newName?0:(result[alertWrite?2:1]?.meta?.changes||0),name:newName,
+          ...(alertWrite?{alertSettings:await readCreditCardAlertSettings(db,newName,ownerProof)}:{})})
       }catch(error){
+        if(creditCardAlertWriteConflict(error))return json({error:'通知設定が別の端末で変更されました。再読み込みしてください',code:'alert_version_conflict'},409)
         if(/UNIQUE constraint|constraint failed/i.test(String(error)))
           return json({error:'カード名・保存済み請求の重複を確認してください'},409)
         throw error
@@ -1029,8 +1044,8 @@ export async function onRequest({ request, env, params }) {
       const body = await request.json()
       const oldName = typeof body?.oldName === 'string' ? body.oldName.trim() : ''
       const newName = typeof body?.newName === 'string' ? body.newName.trim() : ''
-      if (!oldName || !newName || oldName === '現金' || oldName.length > 80 || newName.length > 80)
-        return json({ error: 'カード名を確認してください' }, 400)
+      if (!oldName || oldName === '現金' || oldName.length > 80 || !validPaymentSourceName(newName))
+        return json({ error: 'カード名は80文字以内で、改行・タブなどの制御文字を使わずに入力してください' }, 400)
       if (!(await db.prepare('SELECT name FROM payment_sources WHERE name=?1').bind(oldName).first()))
         return json({error:'元のカードが見つかりません。明細は変更していません',code:'payment_source_not_found'},404)
       if (oldName === newName) return json({ ok: true, changes: 0 })

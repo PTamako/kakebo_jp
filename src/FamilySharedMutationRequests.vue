@@ -7,7 +7,7 @@ const open=ref(false),busy=ref(false),error=ref(''),message=ref(''),
  action=ref('create'),resource=ref(''),prepared=ref(null),stableKey=ref('')
 const draft=ref({date:new Date(Date.now()+32400000).toISOString().slice(0,10),
  time:'',amount:'',type:'expense',category:'食費',merchant:'',note:''})
-let version=0,alive=true
+let version=0,alive=true,identityEpoch=0
 const chosen=computed(()=>[...rows.value,...deleted.value].find(x=>x.resource_id===resource.value)||null)
 const items=computed(()=>action.value==='restore'?deleted.value:rows.value)
 const canWrite=computed(()=>open.value&&available.value&&
@@ -29,7 +29,7 @@ const reviewLabels=Object.freeze({
  conflict:'競合・再確認が必要'
 })
 const statusText=x=>reviewLabels[x.status]||'状態を確認中'
-function reset(){version++;open.value=false;busy.value=false;available.value=false;error.value='';message.value='';
+function reset(){version++;identityEpoch++;inlineRequest=null;open.value=false;busy.value=false;available.value=false;error.value='';message.value='';
  rows.value=[];deleted.value=[];proposals.value=[];resource.value='';prepared.value=null;stableKey.value='';
  draft.value={date:new Date(Date.now()+32400000).toISOString().slice(0,10),
  time:'',amount:'',type:'expense',category:'食費',merchant:'',note:''}}
@@ -53,6 +53,7 @@ async function load(){
   rows.value=active.items||[];deleted.value=trash.items||[];proposals.value=pending.items||[]
   if(!stableKey.value&&!prepared.value){
    const saved=await readMemberDeviceState(actor,household,'shared-editor')
+   if(!alive||!open.value||ticket!==version||actor!==props.userId||household!==props.householdId)return
    if(saved){
     if(saved.userId!==actor||saved.householdId!==household||
       !/^shared-entry:[0-9a-f-]{36}$/.test(saved.key||'')||
@@ -133,13 +134,16 @@ function canonical(input){
 async function submitIntent(operation,entry,target=null){
  if(busy.value)throw Error('前の申請を処理中です')
  if(!['create','update','delete','restore'].includes(operation))throw Error('操作が無効です')
- const actor=props.userId,household=props.householdId
+ const actor=props.userId,household=props.householdId,ticket=identityEpoch
+ const current=()=>alive&&ticket===identityEpoch&&actor===props.userId&&household===props.householdId
+ const check=()=>{if(!current())throw Error('アカウントが変更されました。元の本人で申請を再確認してください')}
  const snapshot=JSON.stringify({operation,entry,resource_id:target?.resource_id||null,
   expected_version:target?.version||0})
  busy.value=true
  try{
   if(!inlineRequest){
    const saved=await readMemberDeviceState(actor,household,'shared-inline')
+   check()
    if(saved){
     if(saved.userId!==actor||saved.householdId!==household||
       !/^shared-entry:[0-9a-f-]{36}$/.test(saved.key||'')||
@@ -148,22 +152,28 @@ async function submitIntent(operation,entry,target=null){
     inlineRequest=saved
    }
   }
+  if(inlineRequest&&(inlineRequest.userId!==actor||inlineRequest.householdId!==household))
+   throw Error('別の家族の申請を再送できません')
   if(inlineRequest?.snapshot!==snapshot){
    if(inlineRequest?.acknowledged){
     // The old intent has a durable server receipt. A different user action
     // may start a new intent; the original has already been acknowledged.
     await clearMemberDeviceState(actor,household,'shared-inline')
+     check()
     inlineRequest=null
    }else if(inlineRequest)throw Error('前回の送信結果が未確認です。元の内容で再試行してください')
   }
   if(!inlineRequest){
    inlineRequest={snapshot,key:'shared-entry:'+crypto.randomUUID(),
     proposalId:null,userId:actor,householdId:household,acknowledged:false}
-   await writeMemberDeviceState(actor,household,inlineRequest,'shared-inline')
   }
   const pending=inlineRequest
   if(pending.userId!==actor||pending.householdId!==household||
     pending.snapshot!==snapshot)throw Error('別の家族の申請を再送できません')
+  // Retry the durable write even when a previous failure left an in-memory
+  // request. No attempt may reach POST with an uncommitted replay key.
+  await writeMemberDeviceState(actor,household,inlineRequest,'shared-inline')
+  check()
   if(pending.acknowledged){
    if(!pending.proposalId)throw Error('提出済み申請の受付番号がありません')
    return {proposalId:pending.proposalId,status:pending.status||'submitted_status_unknown'}
@@ -173,14 +183,17 @@ async function submitIntent(operation,entry,target=null){
     post({expected_user_id:actor,idempotency_key:pending.key,
      operation,resource_id:target?.resource_id||null,
      expected_version:target?.version||0,entry}))
+   check()
    const data=result.prepared
    if(data?.applied!==false||!data?.proposal_id)
     throw Error('申請の準備結果を確認できません')
    pending.proposalId=data.proposal_id
    await writeMemberDeviceState(actor,household,pending,'shared-inline')
+   check()
    if(data.status==='submitted_status_unknown'&&data.homeflow_approval_id){
     pending.status=data.status;pending.acknowledged=true
     await writeMemberDeviceState(actor,household,pending,'shared-inline')
+    check()
     return {proposalId:pending.proposalId,status:data.status}
    }
    if(data.status!=='prepared')throw Error('申請の受付状態を確認してください')
@@ -188,22 +201,25 @@ async function submitIntent(operation,entry,target=null){
   const result=await api('/api/family-finance/shared-mutation-requests/'+
    encodeURIComponent(pending.proposalId)+'/submit',
    post({expected_user_id:actor}))
+  check()
   if(result.applied!==false||result.status!=='submitted_status_unknown')
    throw Error('HomeFlow の受付が未確認です。重複申請しないでください')
   pending.status=result.status;pending.acknowledged=true
   await writeMemberDeviceState(actor,household,pending,'shared-inline')
+  check()
   return {proposalId:pending.proposalId,status:result.status}
- }finally{busy.value=false}
+ }finally{if(current())busy.value=false}
 }
 // Caller clears only after its corresponding draft removal is durably stored.
 async function clearAcknowledgedIntent(){
- const actor=props.userId,household=props.householdId
+ const actor=props.userId,household=props.householdId,ticket=identityEpoch
  const saved=inlineRequest||await readMemberDeviceState(actor,household,'shared-inline')
  if(!saved?.acknowledged)return
  if(saved.userId!==actor||saved.householdId!==household)
   throw Error('確認済み申請の所有者が一致しません')
  await clearMemberDeviceState(actor,household,'shared-inline')
- inlineRequest=null
+ if(ticket===identityEpoch&&actor===props.userId&&household===props.householdId&&alive)
+  inlineRequest=null
 }
 // Personal neutral transfers modify the same immutable household row directly.
  // They are transfers (not household income/expense), so no owner approval.
@@ -228,7 +244,29 @@ async function directNeutralTransfer(operation,target,entry=null){
  return {applied:true,action:receipt.action}
 }
 async function submitEntry(input){return submitIntent('create',canonical(input))}
+async function resumeInlineMutation(operation,entry,resourceId){
+ const actor=props.userId,household=props.householdId,ticket=identityEpoch
+ const saved=inlineRequest||await readMemberDeviceState(actor,household,'shared-inline')
+ if(!alive||ticket!==identityEpoch||actor!==props.userId||household!==props.householdId)
+  throw Error('アカウントが変更されました')
+ if(!saved)return null
+ if(saved.userId!==actor||saved.householdId!==household||
+   !/^shared-entry:[0-9a-f-]{36}$/.test(saved.key||'')||typeof saved.snapshot!=='string')
+  throw Error('前回の申請の本人情報を確認できません')
+ let prior
+ try{prior=JSON.parse(saved.snapshot)}catch{throw Error('前回の申請を復元できません')}
+ if(prior.operation!==operation||prior.resource_id!==resourceId||
+   JSON.stringify(prior.entry)!==JSON.stringify(entry))return null
+ if(!Number.isSafeInteger(prior.expected_version)||prior.expected_version<1)
+  throw Error('前回の明細の版を確認できません')
+ // Reconcile the original request before a later approval or edit makes the
+ // live ledger version differ. This never authorizes a new stale mutation.
+ return submitIntent(operation,entry,{resource_id:resourceId,version:prior.expected_version})
+}
 async function submitMutation(operation,original,edited=null){
+ const actor=props.userId,household=props.householdId,ticket=identityEpoch
+ const check=()=>{if(!alive||ticket!==identityEpoch||actor!==props.userId||household!==props.householdId)
+  throw Error('アカウントが変更されました')}
  if(!['update','delete'].includes(operation)||!Number.isSafeInteger(Number(original?.id))||
   original?.pending_approval)throw Error('承認待ちの明細は変更できません')
  if(inlineRequest&&inlineRequest.operation!==undefined&&inlineRequest.operation!==operation)
@@ -239,24 +277,36 @@ async function submitMutation(operation,original,edited=null){
  // misses older self-created spouse transfers.
  const result=await api('/api/family-finance/shared-entries?entry_id='+
   encodeURIComponent(String(original.id)))
+ check()
  const target=result.action
- if(!target||target.state!=='active'||String(target.entry_id)!==String(original.id))
+ if(!target||String(target.entry_id)!==String(original.id))
   throw Error('この明細は共有審査対象に登録されていません')
+ const entry=operation==='update'?canonical(edited):null
+ const recovered=await resumeInlineMutation(operation,entry,target.resource_id)
+ if(recovered)return recovered
+ if(target.state!=='active')throw Error('この明細の状態が変更されました。再読み込みしてください')
  const pending=await api('/api/family-finance/shared-mutation-requests?view=ledger&month='+
   encodeURIComponent(String(original.date).slice(0,7)))
+ check()
  if((pending.items||[]).some(r=>String(r.source_entry_id)===String(original.id)))
   throw Error('この明細には審査中の変更があります')
- const entry=operation==='update'?canonical(edited):null
  if(target.entry?.type==='transfer')return directNeutralTransfer(operation,target,entry)
  return submitIntent(operation,entry,target)
 }
 async function submitRestore(record){
+ const actor=props.userId,household=props.householdId,ticket=identityEpoch
  const id=String(record?.resource_id||'')
  if(!/^[a-f0-9]{32}$/.test(id)||record?.state!=='deleted')
   throw Error('削除した家庭明細を再読み込みしてください')
  // Resolve current immutable version on the server, not from the displayed trash.
  const current=await api('/api/family-finance/shared-entries/'+encodeURIComponent(id))
+ if(!alive||ticket!==identityEpoch||actor!==props.userId||household!==props.householdId)
+  throw Error('アカウントが変更されました')
  const target=current.action
+ if(target?.resource_id===id&&target.entry_id===record.entry_id){
+  const recovered=await resumeInlineMutation('restore',null,id)
+  if(recovered)return recovered
+ }
  if(!target||target.resource_id!==id||target.state!=='deleted'||
   target.entry_id!==record.entry_id||target.version!==record.version)
   throw Error('この明細の状態が変更されました。ゴミ箱を更新してください')
@@ -325,7 +375,7 @@ async function prepare(){
    busy.value=false
    await load()
   }catch(e){if(actor===props.userId&&household===props.householdId)error.value=e.message}
-  finally{busy.value=false}
+  finally{if(actor===props.userId&&household===props.householdId&&alive)busy.value=false}
   return
  }
  const payload={expected_user_id:actor,
@@ -336,6 +386,7 @@ async function prepare(){
  busy.value=true;error.value='';message.value=''
  try{
   const retry=await prepareEditorReplay(payload)
+  if(ticket!==version||actor!==props.userId||household!==props.householdId||!alive)return
   payload.idempotency_key=retry.key
   stableKey.value=retry.key
   const result=await api('/api/family-finance/shared-mutation-requests',post(payload))
@@ -346,6 +397,7 @@ async function prepare(){
    retry.acknowledged=true
    await writeMemberDeviceState(actor,household,retry,'shared-editor')
    await clearMemberDeviceState(actor,household,'shared-editor')
+   if(ticket!==version||actor!==props.userId||household!==props.householdId||!alive)return
    stableKey.value=''
    message.value='HomeFlow に提出済みです。審査状況を確認してください。'
    await load()
@@ -354,6 +406,7 @@ async function prepare(){
   if(result.prepared.status!=='prepared')throw Error('申請の受付状態を確認してください')
   retry.proposalId=result.prepared.proposal_id
   await writeMemberDeviceState(actor,household,retry,'shared-editor')
+  if(ticket!==version||actor!==props.userId||household!==props.householdId||!alive)return
   prepared.value=result.prepared;message.value='申請を保存しました。明細は未変更です。HomeFlow に提出してください。'
  }catch(e){if(ticket===version)error.value=e.message}
  finally{if(actor===props.userId&&household===props.householdId&&alive)busy.value=false}
@@ -369,6 +422,7 @@ async function submit(p=prepared.value){
   if(result.applied!==false||result.status!=='submitted_status_unknown')
    throw Error('審査結果を確認できません。元の申請で再確認してください')
   await clearMemberDeviceState(actor,hh,'shared-editor')
+  if(ticket!==version||actor!==props.userId||hh!==props.householdId||!alive)return
   prepared.value=null;stableKey.value=''
   message.value='HomeFlow に申請を送信しました。承認・実行後に明細へ反映されます。'
   await load()
@@ -385,6 +439,7 @@ async function cancel(){
   if(ticket!==version||actor!==props.userId)return
   if(result.status!=='cancelled')throw Error('未提出の申請だけを取り消せます')
   await clearMemberDeviceState(actor,hh,'shared-editor')
+  if(ticket!==version||actor!==props.userId||hh!==props.householdId||!alive)return
   prepared.value=null;stableKey.value='';message.value='申請を取り消しました。明細は変更されていません'
   await load()
  }catch(e){if(ticket===version)error.value=e.message}
@@ -399,7 +454,7 @@ watch(resource,()=>{
  if(action.value==='update'&&chosen.value?.entry)
   draft.value={...chosen.value.entry,amount:String(chosen.value.entry.amount)}
 })
-watch(()=>[props.userId,props.householdId],reset)
+watch(()=>[props.userId,props.householdId],reset,{flush:'sync'})
 // Refresh only while a visible request still needs a HomeFlow outcome.
 // Stop polling as soon as every request is final, and on unmount/logout.
 const unresolved=new Set(['submitted_status_unknown','pending','approved',

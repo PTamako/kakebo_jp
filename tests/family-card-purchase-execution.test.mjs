@@ -200,3 +200,23 @@ test('card statement months clamp short months and never invent a bank payment d
  assert.equal(cardClosingMonth('2026-11-15',null),'2026-11');
  assert.equal(cardClosingMonth('2026-02-30',10),null);
 });
+
+test('exact purchase prepare replay recovers the original receipt after account version changes',async()=>{
+ const f=setup();try{
+  const original=await f.prepare()
+  assert.equal(original.status,201)
+  const id=original.body.prepared.request_id
+  f.sql.prepare('UPDATE family_financial_accounts SET version=2 WHERE account_id=?').run(account)
+  const replay=await f.prepare()
+  assert.equal(replay.status,200,JSON.stringify(replay))
+  assert.equal(replay.body.replayed,true)
+  assert.equal(replay.body.prepared.request_id,id)
+  assert.equal(f.sql.prepare('SELECT COUNT(*) n FROM family_card_purchase_intents').get().n,1)
+  const changed=await f.source(['card-purchases'],'POST',{...f.input,amount_jpy:1})
+  assert.equal(changed.body.code,'CARD_IDEMPOTENCY_CONFLICT')
+  const fresh=await f.source(['card-purchases'],'POST',{...f.input,idempotency_key:'new-card-request-20261202'})
+  assert.equal(fresh.body.code,'CREDIT_ACCOUNT_VERSION_MISMATCH')
+  assert.equal((await f.submit(id)).body.code,'CARD_ACCOUNT_VERSION_CHANGED',
+   'recovery never bypasses the live account check for a new approval')
+ }finally{f.close()}
+})

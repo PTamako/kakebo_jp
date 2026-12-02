@@ -23,5 +23,7 @@ jobs:
           node-version: '22'
       - name: Read-only bridge security tests
         run: node --test tests/homeflow-ledger.test.mjs scripts/homeflow-service-bridge.test.js
+      - name: Install the existing project dependencies
+        run: npm ci
       - name: Bundle private bridge without deploying or creating a Preview Worker
         run: npx wrangler deploy --config wrangler.homeflow-bridge.toml --dry-run --outdir .wrangler/private-bridge-dryrun

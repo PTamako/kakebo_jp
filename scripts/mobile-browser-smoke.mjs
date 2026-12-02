@@ -434,10 +434,10 @@ try{
       const review=node.querySelector('.recurring-common-review-area')
       const list=node.querySelector('.recurring-plans-panel')
       return {overview:!!overview,reviewBeforeList:!!review&&!!list&&review.getBoundingClientRect().bottom<=list.getBoundingClientRect().top+1,
-        reviewInPanel:!!review&&review.parentElement===node,overviewBeforeReview:!!overview&&!!review&&overview.getBoundingClientRect().bottom<=review.getBoundingClientRect().top+1}
+        reviewInPanel:!!review&&review.parentElement===node,reviewBeforeOverview:!!overview&&!!review&&review.getBoundingClientRect().bottom<=overview.getBoundingClientRect().top+1}
     })
-    assert.ok(fixedCardOrder.overview&&fixedCardOrder.reviewBeforeList&&fixedCardOrder.reviewInPanel&&fixedCardOrder.overviewBeforeReview,
-      'Fixed review must be above registered plans and below the overview at '+width+'px: '+JSON.stringify(fixedCardOrder))
+    assert.ok(fixedCardOrder.overview&&fixedCardOrder.reviewBeforeList&&fixedCardOrder.reviewInPanel&&fixedCardOrder.reviewBeforeOverview,
+      'Fixed review must be above the overview and registered plans at '+width+'px: '+JSON.stringify(fixedCardOrder))
     await page.getByRole('button',{name:/固定費を追加/}).click()
     const fixedSheet=page.getByRole('dialog',{name:'固定費を追加'})
     await fixedSheet.waitFor()
@@ -586,7 +586,7 @@ try{
     if(process.env.KAKEIBO_MOBILE_SCREENSHOT_DIR)await variableManager.screenshot({
       path:process.env.KAKEIBO_MOBILE_SCREENSHOT_DIR+'/variable-review-'+width+'.png'})
     const oldDraftRow=variableReview.locator('.variable-review-item[data-period-month="'+variableMonth(-1)+'"]')
-    await oldDraftRow.getByRole('button',{name:/請求を確認/}).click()
+    await oldDraftRow.getByRole('button',{name:/下書きを開く/}).click()
     const reviewBillSheet=page.getByRole('dialog',{name:/請求を確認/})
     await reviewBillSheet.waitFor()
     assert.equal(await reviewBillSheet.locator('input[type=month]').inputValue(),variableMonth(-1),

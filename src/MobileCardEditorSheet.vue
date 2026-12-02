@@ -14,6 +14,7 @@ const props=defineProps({
   shareReady:{type:Boolean,default:false},
   shareError:{type:String,default:''},
   alertSettings:{type:Object,default:null},
+  alertError:{type:String,default:''},
   alertLoading:{type:Boolean,default:false},
   busy:{type:Boolean,default:false},
   onSave:{type:Function,required:true},
@@ -297,7 +298,8 @@ onBeforeUnmount(()=>{
                 </label>
               </div>
               <p v-if="isEdit&&shareError" role="status" class="card-editor-error">{{shareError}}</p>
-              <section v-if="isEdit&&!isSpecial&&sourceType==='standard'&&statGroup==='card'"
+              <p v-if="isEdit&&alertError" role="status" class="card-editor-error">{{alertError}}</p>
+              <section v-if="isEdit&&alertSettings&&!isSpecial&&sourceType==='standard'&&statGroup==='card'"
                 class="card-spending-alert-settings">
                 <div class="card-alert-heading">
                   <strong>信用卡消费金额提醒</strong>

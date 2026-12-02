@@ -71,7 +71,9 @@ test('Gemma does not assume dates occupy any fixed part of the screen', async ()
 test('AI upload retains fine print while locally saved photos stay compact', () => {
   const app = readFileSync(new URL('../src/App.vue', import.meta.url), 'utf8')
   assert.match(app, /const image = await compressReceiptImage\(f, 2000, 1024 \* 1024\)/)
-  assert.match(app, /pendingReceiptImage\.value = await compressReceiptImage\(f\)/)
+  // Compact attachment preparation is now staged until the same login
+  // generation is rechecked; keep the default compact compression contract.
+  assert.match(app, /const image=await compressReceiptImage\(f\)\s+if\(!stillCurrent\(\)\)return\s+pendingReceiptImage\.value=image/)
 })
 
 test('Gemma five-column Japanese 時分 clock remains a time, never part of the merchant', () => {

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {DatabaseSync} from 'node:sqlite';
 import {memberCardLiabilities} from '../functions/api/family-finance/card-settlement-summary.js';
+import {familyPersonalAssets} from '../functions/api/family-finance/personal-assets.js';
 const hh='primary',a='a'.repeat(32),b='b'.repeat(32);
 function fixture(){
  const sql=new DatabaseSync(':memory:');
@@ -69,5 +70,83 @@ test('amount reduction below already paid charge becomes card credit, not lost m
   assert.equal(after.total,0);
   assert.equal(after.total_unapplied_card_credit_jpy,500);
   assert.equal(after.net_card_position_jpy,-500);
+ }finally{sql.close()}
+});
+
+function addHistoricalStatements(sql,{settlements=false}={}){
+ for(let i=0;i<204;i++){
+  const month=String(2000+Math.floor(i/12))+'-'+String(i%12+1).padStart(2,'0');
+  const request='history-'+i,settlement='settlement-'+i;
+  const hasCredit=settlements&&i%3===2;
+  sql.prepare('INSERT INTO family_card_purchase_applied VALUES(?,?,?,?,?,?,?)')
+   .run(request,i+2,hh,a,month,hasCredit?150:100,month+'-10');
+  if(settlements&&i%3!==0){
+   sql.prepare('INSERT INTO family_card_settlements_applied VALUES(?,?,?,?)')
+    .run(settlement,hh,a,month+'-20');
+   sql.prepare('INSERT INTO family_card_settlement_allocations VALUES(?,?,?)')
+    .run(settlement,request,hasCredit?150:100);
+  }
+  // An amount correction after settlement preserves the actual payment as
+  // card credit; it must still count even outside the first 200 detail rows.
+  if(hasCredit)sql.prepare('INSERT INTO family_owner_account_effects VALUES(?,?,?,?,?,?)')
+   .run(hh,a,'credit_card',month,-50,0);
+ }
+}
+
+test('more than 200 statement groups keeps full unpaid totals while bounding detail rows',async()=>{
+ const sql=fixture();
+ try{
+  addHistoricalStatements(sql);
+  const result=await memberCardLiabilities(wrap(sql),hh,false);
+  assert.equal(result.items.length,200);
+  assert.equal(result.total,21400);
+  assert.equal(result.total_unapplied_card_credit_jpy,0);
+  assert.equal(result.statement_count,205);
+  assert.equal(result.has_more,true);
+ }finally{sql.close()}
+});
+
+test('full totals include older unpaid and credited statements when settled months fill the 200-row limit',async()=>{
+ const sql=fixture();
+ try{
+  addHistoricalStatements(sql,{settlements:true});
+  const result=await memberCardLiabilities(wrap(sql),hh,true);
+  assert.equal(result.items.length,200);
+  assert.equal(result.total,7000);
+  assert.equal(result.total_unapplied_card_credit_jpy,3400);
+  assert.equal(result.net_card_position_jpy,3600);
+  assert.equal(result.statement_count,205);
+  assert.equal(result.has_more,true);
+  assert.notEqual(result.items.reduce((n,x)=>n+x.liability_jpy,0),result.total);
+  assert.notEqual(result.items.reduce((n,x)=>n+x.unapplied_card_credit_jpy,0),result.total_unapplied_card_credit_jpy);
+ }finally{sql.close()}
+});
+
+test('personal asset API totals all owned card months before another member fills the household detail limit',async()=>{
+ const sql=fixture();
+ try{
+  addHistoricalStatements(sql,{settlements:true});
+  sql.exec(`ALTER TABLE family_financial_accounts ADD COLUMN account_kind TEXT DEFAULT 'credit_card';
+   ALTER TABLE family_financial_accounts ADD COLUMN origin TEXT DEFAULT 'member_created';
+   ALTER TABLE family_financial_accounts ADD COLUMN opening_balance INTEGER DEFAULT 0;
+   ALTER TABLE family_financial_accounts ADD COLUMN is_archived INTEGER DEFAULT 0;
+   ALTER TABLE family_financial_accounts ADD COLUMN version INTEGER DEFAULT 1;
+   ALTER TABLE family_financial_accounts ADD COLUMN sort_order INTEGER DEFAULT 0;`);
+  const other='c'.repeat(32);
+  sql.prepare('INSERT INTO family_financial_accounts(account_id,household_id,owner_user_id,label) VALUES(?,?,?,?)')
+   .run(other,hh,'other-member','another member card');
+  for(let i=0;i<205;i++){
+   const month=String(2030+Math.floor(i/12))+'-'+String(i%12+1).padStart(2,'0');
+   sql.prepare('INSERT INTO family_card_purchase_applied VALUES(?,?,?,?,?,?,?)')
+    .run('other-'+i,1000+i,hh,other,month,500,month+'-10');
+  }
+  const response=await familyPersonalAssets({DB:wrap(sql),KAKEIBO_CARD_PURCHASES_ENABLED:'true'},
+   {household_id:hh,user_id:'member'});
+  assert.equal(response.status,200);
+  const body=await response.json();
+  assert.deepEqual(body.accounts.map(x=>x.account_id).sort(),[a,b]);
+  const original=body.accounts.find(x=>x.account_id===a);
+  assert.equal(original.credit_liability_jpy,7000);
+  assert.equal(original.unapplied_card_credit_jpy,3400);
  }finally{sql.close()}
 });

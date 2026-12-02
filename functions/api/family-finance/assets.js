@@ -116,11 +116,15 @@ export async function familyAssetSummary(env,url,user,request){
   // cannot hide actual paid funds or redeemed-point card credits.
   const settlementEnabled=true;
   let memberCreditCharges=[],memberCreditTotal=0;
+  let memberCardCreditTotal=0,memberCardStatementCount=0,memberCardHasMore=false;
   if(env.KAKEIBO_CARD_PURCHASES_ENABLED==='true'){
    const snapshot=await memberCardLiabilities(env.DB,user.household_id,settlementEnabled);
    if(!snapshot)return reply({code:'UNSAFE_MEMBER_CARD_LIABILITY',ledger_changed:false},409);
    memberCreditCharges=snapshot.items;
    memberCreditTotal=snapshot.total;
+   memberCardCreditTotal=snapshot.total_unapplied_card_credit_jpy;
+   memberCardStatementCount=snapshot.statement_count;
+   memberCardHasMore=snapshot.has_more;
   }
   // Bills are liabilities/snapshots and must NOT be subtracted from asset
   // total here (they may already be reflected in prepaid funding transfers).
@@ -139,6 +143,8 @@ export async function familyAssetSummary(env,url,user,request){
    credit_card_bills:ownership.creditCardBills,
    member_credit_card_charges:{statements:memberCreditCharges,
     recorded_unsettled_total_jpy:memberCreditTotal,
+    unapplied_card_credit_total_jpy:memberCardCreditTotal,
+    statement_count:memberCardStatementCount,has_more:memberCardHasMore,
     settlement_reconciliation_supported:settlementEnabled},
    ownership_verification:ownership.verification,
    tracked_assets_jpy:knownAssets,

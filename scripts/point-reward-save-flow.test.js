@@ -34,6 +34,7 @@ function harness(drafts, history=[], acceptDuplicate=true) {
   }
   const args = {
     forms,busy,receiptSaveError,pendingReceiptImage,ledgerRevision,input,rules,
+    ownerRequestScope:()=>()=>true,
     api,flash:message=>notices.push(String(message)),
     fetchMonthEntries:async()=>history,
     confirm:()=>{confirmations++;return acceptDuplicate},

@@ -94,6 +94,12 @@ onUnmounted(()=>{alive=false;generation++;open.value=false;data.value=null})
       <span>{{h.fund_name}} · {{yen(h.market_value_jpy)}}</span><small>{{owner(h)}}</small>
      </p>
      <strong>家庭成员信用卡消费 · 待对账应付 {{yen(data.member_credit_card_charges.recorded_unsettled_total_jpy)}}</strong>
+     <p v-if="data.member_credit_card_charges.unapplied_card_credit_total_jpy" class="note">
+      卡内待抵扣金额 {{yen(data.member_credit_card_charges.unapplied_card_credit_total_jpy)}}，保留在原卡，不抵减其他卡应付。
+     </p>
+     <p v-if="data.member_credit_card_charges.has_more" class="note">
+      显示最近 {{data.member_credit_card_charges.statements.length}} 组账单；合计包含全部 {{data.member_credit_card_charges.statement_count}} 组。
+     </p>
      <p v-for="b in data.member_credit_card_charges.statements"
       :key="b.account_id+':'+b.closing_month">
       <span>{{b.account_label}} · {{b.closing_month}} 截止账期 · {{yen(b.liability_jpy)}}</span>

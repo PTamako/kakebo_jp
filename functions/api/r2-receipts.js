@@ -27,6 +27,7 @@ export async function handleR2Receipts(request,env,db,segments=[]) {
   if (!env.RECEIPTS_R2) return json({error:'R2画像ストレージが未設定です'},503)
   const bucket=env.RECEIPTS_R2
   const method=request.method
+  const migrating=request.headers.get('x-receipt-migration')==='1'
   // 0055 owner adoption requires an explicit write-quiescence gate: an old
   // iPhone PUT that began before the R2 HEAD must not race the D1 registry
   // adoption. When this release-only flag is ON, legacy receipts stay readable
@@ -40,9 +41,18 @@ export async function handleR2Receipts(request,env,db,segments=[]) {
   const tombstone=ids=>db.batch(ids.map(id=>db.prepare(
     'INSERT INTO receipt_r2_state(entry_id,deleted,size_bytes,updated_at) VALUES(?1,1,NULL,CURRENT_TIMESTAMP) ON CONFLICT(entry_id) DO UPDATE SET deleted=1,size_bytes=NULL,updated_at=CURRENT_TIMESTAMP'
   ).bind(id)))
-  const activate=(id,size)=>db.prepare(
-    'INSERT INTO receipt_r2_state(entry_id,deleted,size_bytes,updated_at) VALUES(?1,0,?2,CURRENT_TIMESTAMP) ON CONFLICT(entry_id) DO UPDATE SET deleted=0,size_bytes=excluded.size_bytes,updated_at=CURRENT_TIMESTAMP'
-  ).bind(id,size).run()
+  const activate=async(id,size)=>{
+    // D1 is authoritative for deletion. An old iPhone migration may pass its
+    // initial check and then finish R2.put after another device deletes. Keep
+    // the tombstone in the same SQL write rather than checking and then writing.
+    // Explicit user re-attachment may still revive a previously deleted image.
+    const result=await db.prepare(
+      'INSERT INTO receipt_r2_state(entry_id,deleted,size_bytes,updated_at) VALUES(?1,0,?2,CURRENT_TIMESTAMP) ON CONFLICT(entry_id) DO UPDATE SET deleted=0,size_bytes=excluded.size_bytes,updated_at=CURRENT_TIMESTAMP'+
+      (migrating?' WHERE receipt_r2_state.deleted=0':'')
+    ).bind(id,size).run()
+    return !migrating||result?.meta?.changes===1
+  }
+  const migrationConflict=()=>json({error:'R2の削除または保存を確認できません。端末画像を保持してください',code:'receipt_deletion_pending'},409)
   const idSegment=segments[0] || ''
   try {
     // Explicit owner action only. Re-issue idempotent deletes for tombstoned
@@ -167,7 +177,7 @@ export async function handleR2Receipts(request,env,db,segments=[]) {
         "SELECT 1 AS found FROM entries WHERE id=?1 UNION ALL SELECT 1 AS found FROM trash_items WHERE item_type='entry' AND item_id=?2 LIMIT 1"
       ).bind(id,String(id)).first()
       if(!found)return json({error:'対象の記帳明細が見つかりません'},404)
-      if(request.headers.get('x-receipt-migration')==='1' && (await deletedRow(id))?.deleted===1){
+      if(migrating && (await deletedRow(id))?.deleted===1){
         // A failed delete or interrupted explicit re-attachment may leave an
         // R2 blob behind. In that case, NEVER discard the old local copy.
         if(await bucket.head(objectKey))
@@ -198,7 +208,7 @@ export async function handleR2Receipts(request,env,db,segments=[]) {
         const existing=await bucket.head(objectKey)
         if(existing && existing.size===image.byteLength &&
           existing.customMetadata?.sha256===hash){
-          await activate(id,existing.size)
+          if(!await activate(id,existing.size))return migrationConflict()
           return json({ok:true,id,size:existing.size,sha256:hash,already:true})
         }
         return json({error:'R2に別の画像があります。元画像は端末に保持します'},409)
@@ -210,7 +220,7 @@ export async function handleR2Receipts(request,env,db,segments=[]) {
         stored.customMetadata?.sha256!==hash ||
         stored.httpMetadata?.contentType!==type)
         return json({error:'R2保存の検証が完了しませんでした。元の写真を保持してください'},503)
-      await activate(id,stored.size)
+      if(!await activate(id,stored.size))return migrationConflict()
       return json({ok:true,id,size:stored.size,sha256:hash,already:false})
     }
     return json({error:'操作を確認してください'},405)

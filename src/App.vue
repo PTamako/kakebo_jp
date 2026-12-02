@@ -19,7 +19,7 @@ import { localHHMM } from './entry-time.js'
 import { compressReceiptImage } from './receipt-image.js'
 import LedgerPage from './pages/LedgerPage.vue'
 import GlobalToast from './GlobalToast.vue'
-import { notify } from './notifications.js'
+import { notify, clearNotification } from './notifications.js'
 import StatisticsPage from './pages/StatisticsPage.vue'
 import AssetsPage from './pages/AssetsPage.vue'
 import ManagementPage from './pages/ManagementPage.vue'
@@ -129,7 +129,7 @@ async function loadPaymentSettings() {
   const generation=ownerBootstrap
   const canCommit=()=>!actor||(
     generation===ownerBootstrap&&familyIdentity.value?.user_id===actor&&!locked.value)
-  paymentSettingsLoading = (async () => {
+  const loading = (async () => {
     const cards = await api('payment-sources')
     if(!canCommit())return
     // Keep archived cards in metadata for old ledger references and management.
@@ -148,7 +148,8 @@ async function loadPaymentSettings() {
     if(!canCommit())return
     customCategoryRules.value=nextCategoryRules
     paymentSettingsLoaded = true
-  })().finally(() => { paymentSettingsLoading = null })
+  })().finally(() => { if(paymentSettingsLoading===loading)paymentSettingsLoading = null })
+  paymentSettingsLoading=loading
   return paymentSettingsLoading
 }
 const suggestedPayment = (merchant, source = '', type = 'expense', imported = '') => paymentForDraft({
@@ -242,12 +243,17 @@ async function selectEditReceipt(event) {
   }
 }
 async function persistReceipt(id, blob, replace = false, expectedVersion = null) {
+  const stillCurrent=ownerRequestScope()
+  const assertCurrent=()=>{if(!stillCurrent())throw Error('アカウントの認証が変更されました。元の写真を保管してください')}
+  assertCurrent()
   const entryId = Number(id)
   if (!Number.isSafeInteger(entryId) || entryId <= 0) throw new Error('記録IDを確認できません')
   try {
     await uploadR2Receipt(entryId, blob, { replace, expectedVersion })
+    assertCurrent()
     // A stale local copy is erased ONLY after the R2 server verifies size and SHA-256.
     try { await deleteReceiptImage(entryId) } catch { /* Retried by migration. */ }
+    assertCurrent()
     try{pendingReceiptMarkers.value=clearPendingReceipt(entryId)}catch{}
     pendingReceiptUploads.value=pendingReceiptUploads.value.filter(row=>row.entryId!==entryId)
   } catch (error) {
@@ -373,20 +379,26 @@ async function refreshReceiptImageIds() {
   receiptIndexWarning.value=warnings.length
     ?warnings.join('・')+'。再試行してください。':''
 }
+let receiptViewRequest=0
 async function viewReceipt(entryId) {
+  const request=++receiptViewRequest,ownerCurrent=ownerRequestScope()
+  const stillCurrent=()=>request===receiptViewRequest&&ownerCurrent()
+  if(!stillCurrent())return
   // Display another family member's approved receipt without importing or copying it.
   if(householdReceiptIndex.value.get(Number(entryId))?.source==='member'){
     try{
       const sharedBlob=await fetchHouseholdReceiptImage(entryId)
+      if(!stillCurrent())return
       if(viewedReceiptUrl.value)URL.revokeObjectURL(viewedReceiptUrl.value)
       viewedReceiptUrl.value=URL.createObjectURL(sharedBlob)
       viewedReceiptId.value=entryId
-    }catch(error){flash(error.message)}
+    }catch(error){if(stillCurrent())flash(error.message)}
     return
   }
   let blob=null,cloudError=null
   try { blob=await getR2Receipt(entryId) }
   catch(error){cloudError=error}
+  if(!stillCurrent())return
   if(cloudError?.status===410) {
     try { await deleteReceiptImage(Number(entryId)) } catch {}
     receiptImageIds.value=new Set([...receiptImageIds.value].filter(id=>Number(id)!==Number(entryId)))
@@ -395,6 +407,7 @@ async function viewReceipt(entryId) {
   if(!blob) {
     try { blob=await getReceiptImage(entryId) } catch {}
   }
+  if(!stillCurrent())return
   if(!blob) {
     if(cloudError)return flash('R2から画像を読み込めません：'+cloudError.message)
     receiptImageIds.value=new Set([...receiptImageIds.value].filter(id=>Number(id)!==Number(entryId)))
@@ -405,6 +418,7 @@ async function viewReceipt(entryId) {
   viewedReceiptId.value = entryId
 }
 function closeReceipt() {
+  receiptViewRequest++
   if (viewedReceiptUrl.value) URL.revokeObjectURL(viewedReceiptUrl.value)
   viewedReceiptUrl.value = ''
   viewedReceiptId.value = null
@@ -479,6 +493,46 @@ const HOMEFLOW_FOREGROUND_RECHECK_MS=60_000
 let lastHomeflowVerifiedAt=0
 let foregroundVerification=null
 let ownerBootstrap=0
+// Bind asynchronous work to the verified actor AND this login generation.
+// Even the same user logging back in must not receive a previous session's
+// delayed reads, 401 handlers or queued draft writes.
+function ownerRequestScope(){
+ const revision=ownerBootstrap,identity=familyIdentity.value
+ return ()=>revision===ownerBootstrap&&!locked.value&&identity?.role==='owner'&&
+  familyIdentity.value?.user_id===identity.user_id&&
+  familyIdentity.value?.household_id===identity.household_id&&
+  familyIdentity.value?.role===identity.role
+}
+function clearOwnerPrivateState(){
+ ownerBootstrap++;loadRequestId++;yearRequestId++;detailRequestId++;receiptIndexRequest++
+ // Suspend draft watchers before scrubbing memory. Saved device/cloud drafts
+ // remain recoverable; privacy cleanup must never write an empty tombstone.
+ draftHydrated=false
+ if(draftIdleTimer)clearTimeout(draftIdleTimer)
+ if(draftSyncInterval)clearInterval(draftSyncInterval)
+ draftIdleTimer=null;draftSyncInterval=null
+ draftCurrentSnapshot=null;draftCurrentSignature='null';draftRemoteSignature='null'
+ draftRemoteKnown=false;draftCloudConflictTimestamp=0
+ forms.value=[];input.value='';draftRecoveryInfo.value=''
+ loadedMonth='';loadedYear=null;paymentSettingsLoaded=false;paymentSettingsLoading=null
+ entries.value=[];stats.value=null;annualStats.value=null;pendingTransfers.value=[]
+ rules.value=[];merchantPaymentRules.value=[];customCategoryRules.value=[]
+ paymentSources.value=[];paymentSourceMeta.value={};paymentClosingDays.value={}
+ defaultPaymentSource.value='';importPaymentSource.value='';scanImportPaymentSource.value=''
+ categories.value=[];INCOME_CATEGORIES.value=[];categoryDefaults.value={expense:'',income:'',transfer:''}
+ categoryIcons.value={};categoryDisplayNames.value={}
+ detailSourceEntries.value=[];detailFilter.value=null;prepaidHistoryFilter.value=null
+ detailLoading.value=false;editingEntry.value=null;editListReturn.value=null
+ editReceiptImage.value=null;editReceiptFileName.value='';editReceiptVersion.value=null
+ pendingReceiptImage.value=null;pendingReceiptFileName.value='';pendingReceiptUploads.value=[]
+ receiptImageIds.value=new Set();householdReceiptIndex.value=new Map()
+ receiptSaveError.value='';receiptIndexWarning.value='';receiptMigrationInfo.value=''
+ pageLoadError.value='';annualLoadError.value='';ocrWarning.value='';aiQuota.value=null
+ busy.value='';ocrEngine.value='';editSaving.value=false;receiptRetryBusy.value=false
+ transferActionId.value=null
+ closeReceipt()
+ clearNotification()
+}
 async function restoreVerifiedOwner(identity){
  const ticket=++ownerBootstrap
  try{
@@ -490,22 +544,23 @@ async function restoreVerifiedOwner(identity){
  }catch(error){if(ticket===ownerBootstrap)flash(error.message)}
 }
 function onFamilyIdentityChange(identity){
+ const previous=familyIdentity.value
+ const changed=!!previous&&(previous.user_id!==identity?.user_id||
+  previous.household_id!==identity?.household_id||previous.role!==identity?.role)
+ if(changed&&identity?.role==='owner'){
+  clearOwnerPrivateState()
+  locked.value=true
+ }
  if(identity?.user_id){
   lastHomeflowVerifiedAt=Date.now()
   try{sessionStorage.removeItem('kakeibo-logged-out')}catch{}
  }else lastHomeflowVerifiedAt=0
  familyIdentity.value=identity?.user_id?identity:null
  if(identity?.role==='member'||!identity){
-  ownerBootstrap++
-  loadRequestId++;yearRequestId++
-  loadedMonth='';loadedYear=null;paymentSettingsLoaded=false
-  pendingTransfers.value=[]
-  rules.value=[];merchantPaymentRules.value=[];customCategoryRules.value=[]
+  clearOwnerPrivateState()
   locked.value=true
   token.value=''
   sessionStorage.removeItem('kakeibo-device-session')
-  entries.value=[];stats.value=null;annualStats.value=null
-  paymentSources.value=[];paymentSourceMeta.value={};paymentClosingDays.value={}
   return
  }
  if(identity.role==='owner'){
@@ -595,11 +650,7 @@ async function logout() {
   // Persist the SSO revocation obligation so a failed network call is retried.
   if(familyIdentity.value)try{localStorage.setItem(PENDING_HF_LOGOUT_KEY,'1')}catch{}
   familyIdentity.value=null
-  ownerBootstrap++;loadRequestId++;yearRequestId++
-  loadedMonth='';loadedYear=null;paymentSettingsLoaded=false
-  pendingTransfers.value=[]
-  entries.value=[];stats.value=null;annualStats.value=null
-  paymentSources.value=[];paymentSourceMeta.value={};paymentClosingDays.value={}
+  clearOwnerPrivateState()
   // Persist only a revocation marker (never credentials), then retry on reconnect.
   serverLogoutPending.value=true
   try{localStorage.setItem(PENDING_LOGOUT_KEY,'1')}
@@ -646,17 +697,20 @@ async function api(path, opt = {}) {
   // The HttpOnly cookie authenticates requests after a PWA reload.
   // On 401, ensureLogin requests the access code once for concurrent calls.
   const requestToken = token.value
+  const stillCurrent=ownerRequestScope()
+  const assertCurrent=()=>{if(!stillCurrent())throw Error('アカウントの認証が変更されました。もう一度読み込んでください')}
+  assertCurrent()
   const r = await fetch('/api/' + path, {
     ...opt, headers: { ...(opt.body instanceof FormData ? {} : { 'content-type': 'application/json' }), 'x-session': requestToken, ...(opt.headers || {}) }
   })
+  assertCurrent()
   if (r.status === 401) {
     // The old access code cannot repair an expired HomeFlow owner session.
     // Clear all on-screen private data and return to the unified login.
     const denied=await r.clone().json().catch(()=>null)
+    assertCurrent()
     if(denied?.code==='HOMEFLOW_OWNER_REQUIRED'){
-      token.value='';locked.value=true;familyIdentity.value=null
-      entries.value=[];stats.value=null;annualStats.value=null
-      paymentSources.value=[];paymentSourceMeta.value={}
+      onFamilyIdentityChange(null)
       throw Error('请先以管理员 HomeFlow 账号重新登录，才能查看原有个人资产')
     }
     // Unified HomeFlow sessions must never fall back to a legacy access-code
@@ -680,6 +734,7 @@ async function api(path, opt = {}) {
     return api(path, opt)
   }
   const d = await r.json()
+  assertCurrent()
   if (!r.ok) throw new Error(d.error || 'リクエストに失敗しました')
   return d
 }
@@ -976,20 +1031,25 @@ function persistDraftLocally() {
 }
 function queueDraftSave(snapshot) {
   // Ordered cloud writes stop an older response from overriding a newer backup.
-  draftWriteQueue = draftWriteQueue.catch(() => {}).then(() =>
-    snapshot && !snapshot.deleted
+  const stillCurrent=ownerRequestScope()
+  draftWriteQueue = draftWriteQueue.catch(() => {}).then(() => {
+    if(!stillCurrent())throw Error('アカウントの認証が変更されました。下書きは端末に保持されています')
+    return snapshot && !snapshot.deleted
       ? api('app-state',{method:'PUT',body:JSON.stringify({key:DRAFT_KEY,value:snapshot})})
-      : api('app-state?key='+DRAFT_KEY,{method:'DELETE'}))
+      : api('app-state?key='+DRAFT_KEY,{method:'DELETE'})
+  })
   return draftWriteQueue
 }
 async function syncDraftToD1() {
   if (!draftHydrated || locked.value) return
   if (draftSyncInFlight) return draftSyncInFlight
+  const stillCurrent=ownerRequestScope()
   draftSyncInFlight=(async()=>{
     try {
       // Recover connectivity before writing over a cloud state we never read.
       if (!draftRemoteKnown) {
         const state=await api('app-state')
+        if(!stillCurrent())return
         const cloud=validDraft(state.unsaved_draft) ? state.unsaved_draft : null
         draftRemoteSignature=draftSignature(cloud)
         draftRemoteKnown=true
@@ -1006,12 +1066,14 @@ async function syncDraftToD1() {
       const signature=draftCurrentSignature
       const snapshot=draftCurrentSnapshot
       await draftLocalQueue.catch(() => {})
+      if(!stillCurrent())return
       await queueDraftSave(snapshot)
+      if(!stillCurrent())return
       draftRemoteSignature=signature
       draftCloudErrorShown=false
       draftCloudConflictTimestamp=0
     } catch(error) {
-      if (!draftCloudErrorShown) {
+      if (stillCurrent()&&!draftCloudErrorShown) {
         draftCloudErrorShown=true
         flash('下書きのクラウド同期に失敗しました。端末内の下書きは保持されます：'+error.message)
       }
@@ -1178,6 +1240,9 @@ async function onImage(e, mode = 'statement') {
   const recognitionReference = new Date()
   const f = e.target.files[0]; e.target.value = ''
   if (!f || busy.value) return
+  const stillCurrent=ownerRequestScope()
+  if(!stillCurrent())return
+  const updateProgress=progress=>{if(stillCurrent())busy.value='読み取り中 '+progress+'%'}
   busy.value = '画像を準備中'
   ocrEngine.value = ''
   ocrWarning.value = ''
@@ -1185,31 +1250,41 @@ async function onImage(e, mode = 'statement') {
     // On-device OCR is the free, privacy-preserving default.
     if (!aiOcrEnabled.value) {
       busy.value = '端末内OCRで読み取り中'
-      input.value = await ocrImage(f, progress => (busy.value = '読み取り中 ' + progress + '%'))
+      const text=await ocrImage(f,updateProgress)
+      if(!stillCurrent())return
+      input.value=text
       ocrEngine.value = '端末内OCR'
     } else {
       try {
         busy.value = 'AIで画像を読み取り中'
         await refreshAiQuota()
+        if(!stillCurrent())return
         if(aiQuota.value && aiQuota.value.remaining<=0)throw Error('本日のAI上限に達しました')
         const data = new FormData()
         // Send small or lightly colored statement dates at readable resolution.
         // This does not change the compact, device-only saved receipt copy.
         const image = await compressReceiptImage(f, 2000, 1024 * 1024)
+        if(!stillCurrent())return
         data.append('image', image, image.type === 'image/jpeg' ? 'receipt.jpg' : 'receipt.webp')
         data.append('mode', mode)
         const response = await fetch('/api/ai-ocr', { method: 'POST', headers: { 'x-session': token.value }, body: data })
+        if(!stillCurrent())return
         if (!response.ok) { const errorBody = await response.json().catch(() => ({})); throw new Error(errorBody.error || `AI画像認識に失敗しました（HTTP ${response.status}）`) }
         const result = await response.json()
+        if(!stillCurrent())return
         await refreshAiQuota()
+        if(!stillCurrent())return
         if (!result.text?.trim()) throw new Error('認識結果がありません')
         if (result.engine !== 'gemma4') throw new Error('AIの応答を確認できませんでした')
         input.value = result.text
         ocrEngine.value = 'Gemma 4'
       } catch (aiError) {
+        if(!stillCurrent())return
         busy.value = '通常のOCRで読み取り中'
         try {
-          input.value = await ocrImage(f, progress => (busy.value = '読み取り中 ' + progress + '%'))
+          const text=await ocrImage(f,updateProgress)
+          if(!stillCurrent())return
+          input.value=text
           ocrEngine.value = '端末内OCR'
           ocrWarning.value = 'AIが使用できないため、端末内OCRに切り替えました：' + aiError.message
         } catch {
@@ -1217,7 +1292,7 @@ async function onImage(e, mode = 'statement') {
         }
       } finally {
         // An attempt is reserved before the model call even if OCR fails.
-        await refreshAiQuota()
+        if(stillCurrent())await refreshAiQuota()
       }
     }
     recognitionMode.value = mode
@@ -1225,20 +1300,29 @@ async function onImage(e, mode = 'statement') {
     pendingReceiptFileName.value = ''
     if (mode === 'receipt') {
       try {
-        pendingReceiptImage.value = await compressReceiptImage(f)
+        const image=await compressReceiptImage(f)
+        if(!stillCurrent())return
+        pendingReceiptImage.value=image
         pendingReceiptFileName.value = f.name || '読み取ったレシート'
         receiptSaveError.value = ''
       } catch {
+        if(!stillCurrent())return
         receiptSaveError.value = '読み取りは成功しましたが、画像を保存用に準備できませんでした。下の「レシート画像を追加」から再選択してください。'
       }
     }
     // Do not classify a scanned receipt before saved merchant-payment rules
     // and the configured default card are available from existing D1.
     if (!paymentSettingsLoaded) await loadPaymentSettings()
+    if(!stillCurrent())return
     recognize(mode, true, recognitionReference, true)
     entryInputMode.value = 'scan'
-  } catch (err) { pendingReceiptImage.value = null; pendingReceiptFileName.value = ''; receiptSaveError.value = '画像の準備または読み取りに失敗しました。元の写真を保管してください。'; flash('画像の読み取りに失敗しました：' + err.message) }
-  busy.value = ''
+  } catch (err) {
+    if(stillCurrent()){
+      pendingReceiptImage.value = null; pendingReceiptFileName.value = ''
+      receiptSaveError.value = '画像の準備または読み取りに失敗しました。元の写真を保管してください。'
+      flash('画像の読み取りに失敗しました：' + err.message)
+    }
+  } finally { if(stillCurrent())busy.value = '' }
 }
 function addBlank(type = 'expense') {
   entryInputMode.value = 'manual'
@@ -1292,6 +1376,8 @@ async function saveCategory() {
 function removeDraft(i) { forms.value.splice(i, 1) }
 
 async function saveAll() {
+  const stillCurrent=ownerRequestScope()
+  if(!stillCurrent())return
   if (busy.value) return
   if (!forms.value.length) return flash('保存する記録がありません')
   if(forms.value.some(f=>f.type==='transfer'&&f.transferTarget==='family:cross-bank'))
@@ -1317,6 +1403,7 @@ async function saveAll() {
     const months = [...new Set(forms.value.map(f => String(f.date || '').slice(0, 7)))]
     if (months.some(m => !/^\d{4}-(0[1-9]|1[0-2])$/.test(m))) throw Error('日付を確認してください')
     const historical = (await Promise.all(months.map(fetchMonthEntries))).flat()
+    if(!stillCurrent())return
     // Time differs between a manual entry and an OCR scan of the same purchase.
     // Use it for display, not as a reason to suppress a duplicate warning.
     const key = f => [f.date, Number(f.amount), String(f.merchant || '').trim(),
@@ -1338,6 +1425,7 @@ async function saveAll() {
       for (const candidate of possibleDuplicates) duplicateConfirmedKeys.add(key(candidate))
     }
   } catch (e) {
+    if(!stillCurrent())return
     busy.value = ''
     return flash('重複確認ができないため、保存を中止しました：' + e.message)
   }
@@ -1349,6 +1437,7 @@ async function saveAll() {
   try {
     // Remove each successfully saved draft immediately so retry never resubmits it.
     while (forms.value.length) {
+      if(!stillCurrent())return
       const f = forms.value[0]
       // Retain one stable ID across retries (including "saved on server, reply lost").
       if (!f.clientRequestId) f.clientRequestId = crypto.randomUUID()
@@ -1357,6 +1446,10 @@ async function saveAll() {
       const persistedSnapshot = await persistFinancialDraftBeforePost({
         hydrated:draftHydrated, snapshot:snapshotDraft(), persist:queueDeviceDraft
       })
+      // The cookie may have been replaced while IndexedDB committed this
+      // original draft. Keep its recovery copy, but never submit it under a
+      // later login or remove that login's newly entered drafts.
+      if(!stillCurrent())return
       draftCurrentSnapshot=persistedSnapshot
       draftCurrentSignature=draftSignature(persistedSnapshot)
       const result = await api('entries', { method: 'POST', body: JSON.stringify({
@@ -1365,42 +1458,58 @@ async function saveAll() {
         allowDuplicate:duplicateConfirmedKeys.has([f.date,Number(f.amount),String(f.merchant||'').trim(),
           sourceForDuplicate(f),f.type||'expense'].join('|'))
       }) })
+      if(!stillCurrent())return
       const receiptBlob = f.type === 'expense' ? f.receiptImage : null
       if (receiptBlob) {
         try { await persistReceipt(result?.id, receiptBlob) }
-        catch { queueReceiptRetry(result?.id,receiptBlob,{date:f.date}); receiptImageWarning = ' レシート画像の送信が保留中です。'; receiptSaveError.value = '記帳は保存済みです。画像のみ再送できます。アプリを閉じる前に再送するか、元の写真を保管してください。' }
+        catch {
+          if(!stillCurrent())return
+          queueReceiptRetry(result?.id,receiptBlob,{date:f.date}); receiptImageWarning = ' レシート画像の送信が保留中です。'; receiptSaveError.value = '記帳は保存済みです。画像のみ再送できます。アプリを閉じる前に再送するか、元の写真を保管してください。'
+        }
       }
+      if(!stillCurrent())return
       if (forms.value.length === 1) pendingReceiptImage.value = null
       forms.value.shift()
       // Save each successful row removal locally before another request or app close.
       await nextTick()
+      if(!stillCurrent())return
       await persistDraftLocally()
+      if(!stillCurrent())return
       saved++
       if (f.bindPaymentRule && f.type === 'expense' && f.merchant?.trim().length >= 2 && f.paymentSource) {
         try { await api('merchant-payment-rules', { method: 'POST', body: JSON.stringify({ keyword: f.merchant.trim(), paymentSource: f.paymentSource }) }) }
         catch { ruleFailures++ }
       }
+      if(!stillCurrent())return
       if (f.bindRule && f.merchant && f.merchant.trim().length >= 2) {
         try {
           await api('rules', { method: 'POST', body: JSON.stringify({ keyword: f.merchant.trim(), category: f.category }) })
         } catch { ruleFailures++ }
       }
     }
+    if(!stillCurrent())return
     input.value = ''
     flash(`${saved}件の記録を保存しました${ruleFailures ? '（分類ルールの保存に一部失敗しました）' : ''}${receiptImageWarning}`)
   } catch (e) {
-    flash(`${saved}件を保存しました。未保存の${forms.value.length}件は入力欄に残っています：${e.message}`)
+    if(stillCurrent())flash(`${saved}件を保存しました。未保存の${forms.value.length}件は入力欄に残っています：${e.message}`)
   } finally {
+    // A completed or rejected request from an old login must not refresh the
+    // new page, clear its busy indicator, or write an empty draft tombstone.
+    if(!stillCurrent())return
     if (saved > 0) {
       ledgerRevision.value++ // Also invalidate partial-success imports.
       await nextTick()
+      if(!stillCurrent())return
       await persistDraftLocally()
+      if(!stillCurrent())return
       void syncDraftToD1() // Explicit commit may clear obsolete cloud drafts immediately.
     }
-    try { rules.value = await api('rules') } catch { /* Keep existing rules when temporarily offline. */ }
+    try { const nextRules=await api('rules');if(stillCurrent())rules.value=nextRules } catch { /* Keep existing rules when temporarily offline. */ }
+    if(!stillCurrent())return
     try { await loadPaymentSettings() } catch {}
+    if(!stillCurrent())return
     await Promise.allSettled([load(), loadYear(), loadTransfers()])
-    busy.value = ''
+    if(stillCurrent())busy.value = ''
   }
 }
 const ledgerRevision = ref(0)

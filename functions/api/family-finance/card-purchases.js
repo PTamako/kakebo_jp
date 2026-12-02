@@ -74,11 +74,6 @@ async function prepare(req,env,url,user){
  const x=await read(req,url);
  if(x?.expected_user_id!==user.user_id)return fail('ACTOR_CHANGED',403);
  if(!valid(x,user))return fail('INVALID_CREDIT_PURCHASE',400);
- const a=await env.DB.prepare('SELECT account_id FROM family_financial_accounts '+
-  "WHERE account_id=? AND household_id=? AND owner_user_id=? AND account_kind='credit_card' "+
-  "AND origin='member_created' AND is_archived=0 AND version=?")
-  .bind(x.account_id,user.household_id,user.user_id,x.account_version).first();
- if(!a)return fail('CREDIT_ACCOUNT_VERSION_MISMATCH',409);
  const payload={account_id:x.account_id,account_version:x.account_version,
   type:'expense',date:x.date,amount_jpy:x.amount_jpy,
   merchant:x.merchant.trim(),category:x.category.trim(),note:x.note};
@@ -92,6 +87,13 @@ async function prepare(req,env,url,user){
   const same=await row(env.DB,existing.request_id,user);
   return reply({ok:true,prepared:publicRow(same),replayed:true});
  }
+ // Exact authenticated replays only read an existing receipt. Live account
+ // versions still gate every new proposal and its eventual submission.
+ const a=await env.DB.prepare('SELECT account_id FROM family_financial_accounts '+
+  "WHERE account_id=? AND household_id=? AND owner_user_id=? AND account_kind='credit_card' "+
+  "AND origin='member_created' AND is_archived=0 AND version=?")
+  .bind(x.account_id,user.household_id,user.user_id,x.account_version).first();
+ if(!a)return fail('CREDIT_ACCOUNT_VERSION_MISMATCH',409);
  const id=newid(),now=Date.now(),sealed=await seal(env,id,raw);
  try{
   const result=await env.DB.prepare('INSERT OR IGNORE INTO family_card_purchase_intents '+

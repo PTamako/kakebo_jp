@@ -114,3 +114,27 @@ test('member writes are gated by durable storage and consume receipts atomically
  assert.doesNotMatch(member,/if\s*\(\s*(?:record\.type|prepared\.status)\s*=(?!=)/,
   'never use assignment instead of comparison in financial conditionals')
 })
+
+test('a different actor hidden in the retry snapshot text does not pass identity recovery',()=>{
+ const user='11111111-1111-4111-8111-111111111111',household='household-1'
+ const saved=memberDraftSnapshot({userId:user,householdId:household,
+  pendingPaidEntry:{snapshot:JSON.stringify({user:'foreign-user',source:'card',entry:{note:user}}),
+   key:'member-spend:123e4567-e89b-42d3-a456-426614174000',requestId:null}})
+ assert.equal(verifiedMemberDraft(saved,user,household),null)
+})
+
+test('restored immutable purchase payload must match the displayed draft and verified actor',()=>{
+ const user='11111111-1111-4111-8111-111111111111',household='household-1',account='a'.repeat(32)
+ const entry={date:'2026-11-20',amount:123,merchant:'store',category:'food',note:''}
+ const key='member-spend:123e4567-e89b-42d3-a456-426614174000'
+ const saved=memberDraftSnapshot({userId:user,householdId:household,
+  pendingPaidEntry:{snapshot:JSON.stringify({user,source:'personal:'+account,entry}),key,
+   path:'card-purchases',payload:{expected_user_id:user,idempotency_key:key,
+    account_id:account,account_version:1,...entry,amount_jpy:123}}})
+ assert.ok(verifiedMemberDraft(saved,user,household))
+ for(const change of [{amount_jpy:124},{expected_user_id:'foreign'},{account_id:'b'.repeat(32)},
+  {account_version:0},{idempotency_key:key+'changed'}]){
+  const bad=structuredClone(saved);Object.assign(bad.pendingPaidEntry.payload,change)
+  assert.equal(verifiedMemberDraft(bad,user,household),null,JSON.stringify(change))
+ }
+})

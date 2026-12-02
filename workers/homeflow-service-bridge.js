@@ -8,6 +8,7 @@ import { onRequestPost as documentAssistantPost } from '../functions/api/bridge/
 import { routeInternalFinance } from './family-finance-service-router.js'
 import { approvalPreviewRoute } from './approval-preview.js'
 import {privatePrepaidAlertSnapshot} from '../functions/api/prepaid-alert-settings.js'
+import {privateCreditCardSpendingAlertSnapshot} from '../functions/api/credit-card-spending-alerts.js'
 import {readBillConfirmationReminders} from './homeflow-bill-reminders.js'
 const json=(data,status=200)=>new Response(JSON.stringify(data),{status,headers:{
   'content-type':'application/json; charset=utf-8','cache-control':'no-store',
@@ -94,6 +95,14 @@ export default {
       if(request.method!=='GET')return json({error:'method_not_allowed'},405)
       try{return await readBillConfirmationReminders(request,env.DB)}
       catch{return json({error:'bill_reminder_source_unavailable'},503)}
+    }
+    if(path==='/api/internal/credit-card-spending-alerts'){
+      if(request.method!=='GET')return json({error:'method_not_allowed'},405)
+      const params=new URL(request.url).searchParams
+      try{return await privateCreditCardSpendingAlertSnapshot(env,{
+        householdId:params.get('householdId'),ownerUserId:params.get('ownerUserId'),
+        day:params.get('day')
+      })}catch{return json({error:'credit_card_alert_projection_unavailable'},503)}
     }
     if(path==='/api/internal/prepaid-balance-alerts'){
       if(request.method!=='GET')return json({error:'method_not_allowed'},405)

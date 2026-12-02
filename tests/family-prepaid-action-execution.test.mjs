@@ -276,3 +276,26 @@ test('real prepaid spend consumes points-funded balance exactly once, never seco
   assert.throws(()=>stmt(f.sql,'DELETE FROM family_points_prepaid_credits'));
  }finally{f.close()}
 });
+
+test('prepaid prepare replay returns an applied receipt after balance was consumed and account changed',async()=>{
+ const f=fixture();try{
+  const funded=await f.submit(f.topup('confirmed-replay-topup',1000))
+  assert.equal((await f.execute(funded)).status,200)
+  const input=f.spend(1000)
+  const approval=await f.submit(input)
+  const applied=await f.execute(approval)
+  assert.equal(applied.status,200,JSON.stringify(applied))
+  assert.equal(applied.data.balance_after_jpy,0)
+  f.sql.prepare('UPDATE family_financial_accounts SET version=2 WHERE account_id=?').run(prepaid)
+  const replay=await f.call(['prepaid-actions'],input)
+  assert.equal(replay.status,200,JSON.stringify(replay))
+  assert.equal(replay.data.replayed,true)
+  assert.equal(replay.data.prepared.status,'applied')
+  assert.equal(replay.data.prepared.entry_id,applied.data.entry_id)
+  const changed=await f.call(['prepaid-actions'],{...input,amount_jpy:999})
+  assert.equal(changed.data.code,'PREPAID_IDEMPOTENCY_CONFLICT')
+  const fresh=await f.call(['prepaid-actions'],{...f.spend(1),prepaid_version:2})
+  assert.equal(fresh.data.code,'PREPAID_INSUFFICIENT_BALANCE')
+  assert.equal(query(f.sql,"SELECT COUNT(*) n FROM entries WHERE type='expense'").n,1)
+ }finally{f.close()}
+})

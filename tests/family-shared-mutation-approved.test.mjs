@@ -970,3 +970,39 @@ test('owner amount reduction against settled and redeemed points records source-
   assert.equal(f.sql.prepare('SELECT COUNT(*) n FROM family_card_settlement_allocations').get().n,1);
  }finally{f.close()}
 });
+
+test('lost update/delete/restore receipts replay their original proposal after execution changed registry version',async()=>{
+ const f=fixture();try{
+  const created=await f.target('execute',await f.apply('create',null,0,sample))
+  const id=created.data.resource_id
+  for(const [op,version,entry] of [['update',1,{...sample,amount:1640}],['delete',2,null],['restore',3,null]]){
+   const key='replay-'+op+'-after-execution-20261202'
+   const receipt=await f.apply(op,id,version,entry,key)
+   const applied=await f.target('execute',receipt)
+   assert.equal(applied.status,200,JSON.stringify(applied))
+   const retry=await f.source(['shared-mutation-requests'],{expected_user_id:member,
+    idempotency_key:key,operation:op,resource_id:id,expected_version:version,entry})
+   assert.equal(retry.status,200,JSON.stringify(retry))
+   assert.equal(retry.data.replayed,true)
+   assert.equal(retry.data.prepared.proposal_id,receipt.resource_id)
+   const stale=await f.source(['shared-mutation-requests'],{expected_user_id:member,
+    idempotency_key:key+'-new',operation:op,resource_id:id,expected_version:version,entry})
+   assert.equal(stale.data.code,'SHARED_MUTATION_RESOURCE_CHANGED')
+  }
+  assert.equal(f.count('entries'),1)
+  assert.equal(f.count('family_shared_mutation_applied'),4)
+ }finally{f.close()}
+})
+
+test('impossible shared-entry dates fail validation without throwing',async()=>{
+ const f=fixture();try{
+  for(const date of ['2026-99-99','2026-02-30','2025-02-29']){
+   const result=await f.source(['shared-mutation-requests'],{expected_user_id:member,
+    idempotency_key:'invalid-date-'+date,operation:'create',resource_id:null,
+    expected_version:0,entry:{...sample,date}})
+   assert.equal(result.status,400)
+   assert.equal(result.data.code,'SHARED_MUTATION_INVALID_ENTRY')
+  }
+  assert.equal(f.count('family_shared_mutation_intents'),0)
+ }finally{f.close()}
+})

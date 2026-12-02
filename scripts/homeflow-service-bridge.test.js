@@ -111,3 +111,32 @@ test('existing private D1 bridge keeps HomeFlow GET read-only and handles signed
  // The HomeFlow route still rejects POST with a uniform 404.
  assert.equal((await bridge.fetch(req('','POST'),env)).status,404)
 })
+
+test('private credit-card spending projection is owner-scoped and read-only',async()=>{
+ const queries=[]
+ const source={prepare(sql){
+  queries.push(sql)
+  return {bind(...args){this.args=args;return this},
+   async first(){
+    if(sql.includes('homeflow_identity_links'))return {ok:1}
+    throw Error('unexpected first query')
+   },
+   async all(){
+    if(sql.includes('SUM(e.amount)'))return {results:[{alert_id:'a'.repeat(32),amount:125000}]}
+    return {results:[{payment_source:'楽天カード',alert_id:'a'.repeat(32),enabled:1,lower_enabled:1,
+    lower_threshold_jpy:100000,upper_enabled:1,upper_threshold_jpy:300000,
+    cycle_start_month:10,cycle_start_day:11,version:2,name:'楽天カード'}]}}
+  }
+ }}
+ const request=new Request('https://internal.invalid/api/internal/credit-card-spending-alerts?'+
+  'householdId=home&ownerUserId=aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa&day=2026-12-02')
+ const response=await bridge.fetch(request,{DB:source})
+ assert.equal(response.status,200)
+ const data=await response.json()
+ assert.equal(data.items[0].amount,125000)
+ assert.equal(data.items[0].periodStart,'2026-10-11')
+ assert.equal(data.items[0].periodEnd,'2027-10-10')
+ assert.equal(data.items[0].alertId,'a'.repeat(32))
+ assert.equal(queries.length,3)
+ assert.ok(queries.every(query=>/^SELECT/i.test(query)))
+})

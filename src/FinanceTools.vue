@@ -315,6 +315,8 @@ const cardMode = ref('')
 watch(()=>props.cardSettingsRequest,()=>{managementTab.value='cards';cardMode.value='add'})
 const selectedCard = ref('')
 const cardMessage = ref('')
+const cardAlertSettings=ref(null),cardAlertLoading=ref(false),cardAlertError=ref('')
+let cardSelectionRequest=0
 const cardShareOwnerId=ref(''),cardShareTargets=ref([]),cardShareOutgoing=ref([]),cardShareReady=ref(false)
 const cardShareOptions=computed(()=>cardShareTargets.value.map(member=>{
  const grant=cardShareOutgoing.value.find(g=>g.card_name===selectedCard.value&&
@@ -345,8 +347,28 @@ const defaultClosingDay = name => {
 const closingDayFor = name => closingDays.value[name] === 0 ? '末日' : closingDays.value[name] == null ? defaultClosingDay(name) : String(closingDays.value[name])
 async function selectCardForEdit() {
   if(!selectedCard.value||busy.value)return
+  const name=selectedCard.value,requestId=++cardSelectionRequest
   cardMessage.value=''
+  cardAlertError.value=''
+  const card=props.paymentSourceMeta[name]||{}
+  cardAlertSettings.value=null
+  cardAlertLoading.value=false
+  if((card.source_type||'standard')==='standard'&&(card.stat_group||'card')==='card'&&
+    !['現金','その他','其他','ポイント還元'].includes(name)){
+    cardAlertLoading.value=true
+    try{
+      const loaded=await props.api('credit-card-spending-alerts?name='+encodeURIComponent(name))
+      if(requestId!==cardSelectionRequest||selectedCard.value!==name)return
+      if(loaded?.name!==name||!Number.isSafeInteger(loaded.version))throw Error('通知設定の応答を確認できません')
+      cardAlertSettings.value=loaded
+    }catch(e){
+      if(requestId!==cardSelectionRequest||selectedCard.value!==name)return
+      cardAlertSettings.value=null
+      cardAlertError.value='利用額通知を読み込めません。カード情報は編集できます。'+e.message
+    }finally{if(requestId===cardSelectionRequest)cardAlertLoading.value=false}
+  }
   try{await loadCardShares()}catch(e){cardShareReady.value=false;cardMessage.value='家庭共有を読み込めません：'+e.message}
+  if(requestId!==cardSelectionRequest||selectedCard.value!==name)return
   cardMode.value='edit'
 }
 watch(selectedCard,()=>{cardMessage.value=''},{flush:'sync'})
@@ -360,7 +382,10 @@ async function saveCardFromSheet(payload){
   if(busy.value)throw Error('別の処理が実行中です')
   const name=String(payload?.name||'').trim()
   const kind=payload?.sourceType,statGroup=payload?.statGroup
-  const {shareChanges=[],detailsChanged=true,...legacyPayload}=payload
+  const {shareChanges=[],detailsChanged=true,alertSettings,alertSettingsChanged=false,alertExpectedVersion,...legacyPayload}=payload
+  if(alertSettingsChanged&&(!cardAlertSettings.value||cardAlertLoading.value||cardAlertError.value||
+    cardAlertSettings.value.name!==payload.oldName||cardAlertSettings.value.version!==alertExpectedVersion))
+    throw Error('利用額通知を再読み込みしてください')
   if(!Array.isArray(shareChanges)||shareChanges.length>cardShareTargets.value.length||
     (shareChanges.length&&!cardShareReady.value))
     throw Error('家庭共有の権限情報を再取得してください')
@@ -381,9 +406,15 @@ async function saveCardFromSheet(payload){
     const metadataChanged=payload.mode==='add'||detailsChanged
     const response=metadataChanged?
       await props.api(payload.mode==='add'?'payment-sources':'payment-sources/update',{
-       method:'POST',body:JSON.stringify(legacyPayload)
+       method:'POST',body:JSON.stringify({...legacyPayload,...(alertSettingsChanged?{alertSettings,alertExpectedVersion}:{})})
+      }):alertSettingsChanged?await props.api('credit-card-spending-alerts',{
+       method:'POST',body:JSON.stringify({name:payload.oldName||name,settings:alertSettings,expectedVersion:alertExpectedVersion})
       }):{ok:true,changed:false}
     if(!response?.ok)throw Error('保存結果を確認できません')
+    if(alertSettingsChanged){
+      cardAlertSettings.value=response.alertSettings||response.settings
+      cardAlertError.value=''
+    }
     // The backend already commits the rename and all foreign references; only
     // refresh the client snapshot and selection after that transaction succeeds.
     if(payload.mode==='edit'&&name!==currentName){
@@ -402,6 +433,7 @@ async function saveCardFromSheet(payload){
       if(bill.value.name===currentName)bill.value.name=name
     }
     selectedCard.value=name
+    if(alertSettingsChanged&&cardAlertSettings.value)cardAlertSettings.value={...cardAlertSettings.value,name}
     for(const grant of shareChanges){
       if(!cardShareTargets.value.some(x=>x.user_id===grant.grantee_user_id))
         throw Error('家庭メンバーの設定を再読み込みしてください')
@@ -429,6 +461,10 @@ async function saveCardFromSheet(payload){
     cardMessage.value=payload.mode==='add'?name+'を追加しました':
       shareChanges.length?name+'の共有設定を保存しました':name+'を更新しました'
     return response
+  }catch(e){
+    if(/alert_version_conflict/.test(String(e?.message||e)))
+      throw Error('利用額通知が別の端末で変更されました。入力内容を確認し、カードを開き直して再読み込みしてください。')
+    throw e
   }finally{busy.value=false}
 }
 async function runCardDanger(action,name){
@@ -1649,6 +1685,7 @@ const unifiedCardProps=computed(()=>props.memberView ? (props.memberCardConfig||
  paymentSources:props.paymentSources,shareOptions:cardShareOptions.value,
  shareReady:cardShareReady.value,
  shareError:cardMessage.value.startsWith('家庭共有を読み込めません')?cardMessage.value:'',
+ alertSettings:cardAlertSettings.value,alertError:cardAlertError.value,alertLoading:cardAlertLoading.value,
  archived:archivedPaymentSources.value.map(name=>({value:name,label:name,
   kind:props.paymentSourceMeta[name]?.source_type})),
  onSave:saveCardFromSheet,onDanger:runCardDanger

@@ -15,6 +15,9 @@ const props=defineProps({
   shareOptions:{type:Array,default:()=>[]},
   shareReady:{type:Boolean,default:false},
   shareError:{type:String,default:''},
+  alertSettings:{type:Object,default:null},
+  alertError:{type:String,default:''},
+  alertLoading:{type:Boolean,default:false},
   archived:{type:Array,default:()=>[]},
   allowPermanentDelete:{type:Boolean,default:true},
   emptyHint:{type:String,default:''},
@@ -35,6 +38,7 @@ const emit=defineEmits(['update:selected','update:mode','default','archive','rem
   <MobileCardEditorSheet :mode="mode" :card-name="name" :card="card" :default-source-type="defaultSourceType"
    :closing-day="closingDay" :payment-sources="paymentSources"
    :share-options="shareOptions" :share-ready="shareReady" :share-error="shareError"
+   :alert-settings="alertSettings" :alert-error="alertError" :alert-loading="alertLoading"
    :busy="busy" :on-save="onSave" :on-danger="onDanger"
    @close="emit('update:mode','')"/>
   <p v-if="emptyHint&&!options.length" class="card-type-hint">{{emptyHint}}</p>

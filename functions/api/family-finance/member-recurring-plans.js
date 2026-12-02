@@ -27,10 +27,7 @@ function valid(x,u){
   !month(x.start_month)||!month(x.end_month)||x.start_month>x.end_month||
   typeof x.merchant!=='string'||!x.merchant.trim()||x.merchant.length>120||
   typeof x.category!=='string'||!x.category.trim()||x.category.length>100)return false;
- const current=new Date(Date.now()+32400000).toISOString().slice(0,7);
- const offset=(a,b)=>{const [y,m]=a.split('-').map(Number),[z,n]=b.split('-').map(Number);return (z-y)*12+n-m};
- if(offset(current,x.start_month)<0||offset(current,x.start_month)>24||
-  offset(x.start_month,x.end_month)>24)return false;
+ if(monthOffset(x.start_month,x.end_month)>24)return false;
  return x.plan_type==='fixed_cost'?
   x.securities_account_id===null&&x.securities_version===null&&
   x.fund_code===null&&x.fund_name===null&&x.account_type===null:
@@ -39,6 +36,12 @@ function valid(x,u){
   typeof x.fund_code==='string'&&/^[A-Z0-9]{8}$/.test(x.fund_code)&&
   typeof x.fund_name==='string'&&x.fund_name.trim()&&x.fund_name.length<=120&&
   x.account_type==='tsumitate';
+}
+const monthOffset=(a,b)=>{const [y,m]=a.split('-').map(Number),[z,n]=b.split('-').map(Number);return (z-y)*12+n-m};
+function currentStartMonth(x){
+ const current=new Date(Date.now()+32400000).toISOString().slice(0,7);
+ const offset=monthOffset(current,x.start_month);
+ return offset>=0&&offset<=24;
 }
 const view=r=>({plan_resource_id:r.plan_resource_id,plan_payload_sha256:r.plan_payload_sha256,
  owner_user_id:r.owner_user_id,plan_type:r.plan_type,source_bank_account_id:r.bank_account_id,
@@ -73,7 +76,6 @@ async function create(req,e,url,u){
  const x=await input(req,url);
  if(!x||x.expected_user_id!==u.user_id)return fail('RECURRING_PLAN_ACTOR_CHANGED',403);
  if(!valid(x,u))return fail('RECURRING_PLAN_INPUT_INVALID',400);
- if(!await accounts(e.DB,u,x))return fail('RECURRING_PLAN_ACCOUNT_CAS_CHANGED');
  const scope=await digest([u.household_id,u.user_id,'member-recurring-plan',x.idempotency_key].join('\0'));
  const resource=scope.slice(0,32),legacy=x.plan_type==='fixed_cost'?resource:null;
  const payload={resource_id:resource,owner_user_id:u.user_id,plan_type:x.plan_type,
@@ -87,6 +89,10 @@ async function create(req,e,url,u){
  const existing=await one(e.DB,u,resource);
  if(existing)return existing.plan_payload_sha256===sha?
   reply({ok:true,plan:view(existing),replayed:true}):fail('RECURRING_PLAN_IDEMPOTENCY_CONFLICT');
+ // An acknowledged plan remains readable with its original key after the
+ // calendar or account version changes. Only a new plan needs current terms.
+ if(!currentStartMonth(x))return fail('RECURRING_PLAN_INPUT_INVALID',400);
+ if(!await accounts(e.DB,u,x))return fail('RECURRING_PLAN_ACCOUNT_CAS_CHANGED');
  const stamp=Date.now();
  const operations=[];
  if(legacy)operations.push(e.DB.prepare('INSERT INTO recurring_plans '+

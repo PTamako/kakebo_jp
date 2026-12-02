@@ -2,6 +2,8 @@
 import {computed,nextTick,onBeforeUnmount,ref,watch} from 'vue'
 import MobileChoiceSegments from './MobileChoiceSegments.vue'
 import MobileChoiceSheet from './MobileChoiceSheet.vue'
+import {creditCardAlertDefaults,creditCardAlertDraft,validCreditCardAlertSettings,
+ sameCreditCardAlertSettings,validCreditCardAlertAnchor,validPaymentSourceName} from './credit-card-alert-settings.js'
 
 const props=defineProps({
   mode:{type:String,default:''},
@@ -13,6 +15,9 @@ const props=defineProps({
   shareOptions:{type:Array,default:()=>[]},
   shareReady:{type:Boolean,default:false},
   shareError:{type:String,default:''},
+  alertSettings:{type:Object,default:null},
+  alertError:{type:String,default:''},
+  alertLoading:{type:Boolean,default:false},
   busy:{type:Boolean,default:false},
   onSave:{type:Function,required:true},
   onDanger:{type:Function,required:true}
@@ -23,6 +28,8 @@ const isEdit=computed(()=>props.mode==='edit')
 const isSpecial=computed(()=>isEdit.value&&['現金','その他','其他'].includes(props.cardName))
 const name=ref(''),sourceType=ref('standard'),statGroup=ref('card'),closingDay=ref('末日')
 const original=ref(null),sharedUsers=ref([])
+const alertEnabled=ref(false),lowerThreshold=ref('100000'),upperThreshold=ref('300000')
+const cycleStartMonth=ref(10),cycleStartDay=ref(11)
 const saving=ref(false),error=ref(''),showDanger=ref(false)
 const shell=ref(null),closeButton=ref(null),lastTrigger=ref(null)
 const theme=ref({}),keyboardInset=ref(0),screenHeight=ref(null)
@@ -54,12 +61,23 @@ const detailsDirty=computed(()=>{
   return !!saved&&(normalizedName.value!==saved.name||sourceType.value!==saved.sourceType||
     statGroup.value!==saved.statGroup||(canEditClosing.value&&closingDay.value!==saved.effectiveClosingDay))
 })
-const dirty=computed(()=>detailsDirty.value||shareChanges.value.length>0)
+const alertsAvailable=computed(()=>isEdit.value&&!isSpecial.value&&sourceType.value==='standard'&&
+ statGroup.value==='card'&&props.alertSettings?.name===props.cardName&&!props.alertLoading&&!props.alertError)
+const alertDraft=computed(()=>creditCardAlertDraft({enabled:alertEnabled.value,lower:lowerThreshold.value,
+ upper:upperThreshold.value,month:cycleStartMonth.value,day:cycleStartDay.value}))
+const alertValid=computed(()=>!alertsAvailable.value||validCreditCardAlertSettings(alertDraft.value))
+const alertDirty=computed(()=>alertsAvailable.value&&!sameCreditCardAlertSettings(props.alertSettings,alertDraft.value))
+const cycleRangeLabel=computed(()=>{
+ const m=Number(cycleStartMonth.value),d=Number(cycleStartDay.value)
+ if(!validCreditCardAlertAnchor(m,d))return ''
+ return '毎年 '+m+'/'+d+' 開始、翌年の開始日の前日まで'+(m===2&&d===29?'（平年は2/28開始）':'')
+})
+const dirty=computed(()=>detailsDirty.value||shareChanges.value.length>0||alertDirty.value)
 const valid=computed(()=>{
-  if(!normalizedName.value||normalizedName.value.length>80)return false
+  if(!validPaymentSourceName(normalizedName.value))return false
   if(!isEdit.value&&props.paymentSources.includes(normalizedName.value))return false
   if(isEdit.value&&normalizedName.value!==props.cardName&&props.paymentSources.includes(normalizedName.value))return false
-  return !isEdit.value||!!original.value
+  return (!isEdit.value||!!original.value)&&alertValid.value
 })
 function resetDraft(){
   error.value='';showDanger.value=false;saving.value=false
@@ -70,6 +88,12 @@ function resetDraft(){
     sourceType.value=card.source_type||'standard'
     statGroup.value=card.stat_group||'card'
     closingDay.value=props.closingDay||'末日'
+    const alerts=props.alertSettings||creditCardAlertDefaults()
+    alertEnabled.value=!!alerts.enabled
+    lowerThreshold.value=alerts.lowerEnabled?String(alerts.lowerThresholdJpy):''
+    upperThreshold.value=alerts.upperEnabled?String(alerts.upperThresholdJpy):''
+    cycleStartMonth.value=Number(alerts.cycleStartMonth??10)
+    cycleStartDay.value=Number(alerts.cycleStartDay??11)
     original.value={
       name:props.cardName,sourceType:sourceType.value,statGroup:statGroup.value,
       closingDay:card.closing_day===null||card.closing_day===undefined?null:Number(card.closing_day),
@@ -77,7 +101,8 @@ function resetDraft(){
     }
   }else{
     name.value='';sourceType.value=props.defaultSourceType==='prepaid'?'prepaid':'standard';statGroup.value='card'
-    closingDay.value='末日';original.value=null
+    closingDay.value='末日';alertEnabled.value=false;lowerThreshold.value='100000';upperThreshold.value='300000'
+    cycleStartMonth.value=10;cycleStartDay.value=11;original.value=null
   }
 }
 function syncViewport(){
@@ -118,7 +143,9 @@ async function save(){
   saving.value=true;error.value=''
   try{
     const payload={mode:props.mode,name:normalizedName.value,
-      sourceType:sourceType.value,statGroup:statGroup.value}
+      sourceType:sourceType.value,statGroup:statGroup.value,
+      alertSettings:alertDraft.value,alertSettingsChanged:alertDirty.value,
+      alertExpectedVersion:props.alertSettings?.version}
     if(isEdit.value){
       payload.oldName=props.cardName
       payload.detailsChanged=detailsDirty.value
@@ -221,6 +248,7 @@ onBeforeUnmount(()=>{
                   maxlength="80" type="text" autocomplete="off" enterkeyhint="done"
                   :placeholder="isEdit?'カード名':'例：Suica、楽天カード'" aria-label="カード名" />
               </label>
+              <p v-if="normalizedName&&!validPaymentSourceName(normalizedName)" class="card-editor-hint" role="alert">カード名は80文字以内で、改行・タブなどの制御文字を使わずに入力してください。</p>
               <div v-if="!isSpecial" class="card-editor-field">
                 <span>種類</span>
                 <MobileChoiceSegments v-model="sourceType" label="カードの種類"
@@ -248,6 +276,43 @@ onBeforeUnmount(()=>{
                 </label>
               </div>
               <p v-if="isEdit&&shareError" role="status" class="card-editor-error">{{shareError}}</p>
+              <p v-if="isEdit&&alertError" role="status" class="card-editor-error">{{alertError}}</p>
+              <section v-if="alertsAvailable"
+                class="card-spending-alert-settings">
+                <div class="card-alert-heading">
+                  <strong>クレジットカードの利用額通知</strong>
+                  <label class="card-alert-toggle">
+                    <input v-model="alertEnabled" type="checkbox" :disabled="saving||busy||alertLoading" />
+                    <span>通知を有効にする</span>
+                  </label>
+                </div>
+                <p class="card-editor-hint">期間開始日から本日までの記帳済み支出を集計します。チャージ・返済などの資金移動は含みません。不要な通知の金額は空欄にできます。通知をオフにしても金額と期間は保存されます。</p>
+                <label class="card-editor-field">
+                  <span>下限（到達時に通知・円）</span>
+                  <input v-model="lowerThreshold" type="number" min="1" max="100000000"
+                    inputmode="numeric" :disabled="saving||busy||alertLoading||!alertEnabled"
+                    placeholder="例：100000" />
+                </label>
+                <label class="card-editor-field">
+                  <span>上限（到達時に通知・円）</span>
+                  <input v-model="upperThreshold" type="number" min="1" max="100000000"
+                    inputmode="numeric" :disabled="saving||busy||alertLoading||!alertEnabled"
+                    placeholder="例：300000" />
+                </label>
+                <div class="card-alert-cycle">
+                  <span>年間の集計期間</span>
+                  <div class="card-alert-cycle-inputs">
+                    <label>開始月 <input v-model.number="cycleStartMonth" type="number" min="1" max="12"
+                      :disabled="saving||busy||alertLoading||!alertEnabled" /></label>
+                    <label>開始日 <input v-model.number="cycleStartDay" type="number" min="1" max="31"
+                      :disabled="saving||busy||alertLoading||!alertEnabled" /></label>
+                  </div>
+                  <small>{{cycleRangeLabel}}（毎年自動更新）</small>
+                </div>
+                <p v-if="alertEnabled&&!alertValid" role="alert" class="card-editor-error">
+                  1〜100,000,000円の整数を少なくとも一方に入力してください。下限は上限より小さく、開始日は有効な日付にしてください。
+                </p>
+              </section>
               <p v-if="error" class="card-editor-error" role="alert">{{error}}</p>
               <details v-if="isEdit&&cardName!=='現金'" class="card-editor-danger">
                 <summary>その他の操作</summary>
@@ -284,6 +349,15 @@ onBeforeUnmount(()=>{
 .card-editor-field>input{box-sizing:border-box;display:block;width:100%;min-width:0;min-height:48px;border:1px solid var(--line,#e1e5ec);border-radius:11px;background:var(--card,#fff);color:var(--ink,#25303a);padding:10px 12px;font:inherit;font-size:16px;font-weight:500;outline-offset:1px}
 .card-editor-field :deep(.mobile-choice-trigger){background:var(--card,#fff);min-height:48px}
 .card-editor-hint{font-size:12px;line-height:1.5;color:var(--muted,#78818a);margin:0}
+.card-spending-alert-settings{display:grid;gap:12px;padding:13px;border:1px solid var(--line,#e2e5ea);border-radius:13px;background:var(--paper,#fafbfc)}
+.card-alert-heading{display:flex;align-items:center;justify-content:space-between;gap:10px;color:var(--ink,#242830);font-size:14px}
+.card-alert-toggle{display:flex;align-items:center;gap:7px;min-height:40px;font-size:12px}
+.card-alert-toggle input{width:19px;height:19px;accent-color:var(--blue,#d05a81)}
+.card-alert-cycle{display:grid;gap:8px;color:var(--muted,#73808b);font-size:13px;font-weight:750}
+.card-alert-cycle-inputs{display:flex;gap:10px}
+.card-alert-cycle-inputs label{display:flex;align-items:center;gap:6px;flex:1}
+.card-alert-cycle-inputs input{box-sizing:border-box;width:68px;min-height:42px;border:1px solid var(--line,#e1e5ec);border-radius:9px;padding:6px 8px;background:var(--card,#fff);color:var(--ink,#25303a);font:inherit}
+.card-alert-cycle small{font-size:12px;font-weight:500;color:var(--muted,#78818a)}
 .card-editor-error{font-size:13px;color:#b6294b;margin:0;overflow-wrap:anywhere}
 .card-share-person{display:flex;align-items:center;gap:10px;min-height:44px;color:var(--ink,#242830);font-size:13px}
 .card-share-person input{width:20px;height:20px;accent-color:var(--blue,#d05a81);flex:none}

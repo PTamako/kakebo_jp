@@ -5,6 +5,9 @@ on:
       - 'functions/api/homeflow-ledger.js'
       - 'tests/homeflow-ledger.test.mjs'
       - 'workers/homeflow-service-bridge.js'
+      - 'functions/api/credit-card-spending-alerts.js'
+      - 'migrations/0113_credit_card_spending_alerts.sql'
+      - 'tests/credit-card-spending-alerts.test.mjs'
       - 'wrangler.homeflow-bridge.toml'
       - 'scripts/homeflow-service-bridge.test.js'
       - '.github/workflows/homeflow-bridge.yml'
@@ -20,3 +23,5 @@ jobs:
           node-version: '22'
       - name: Read-only bridge security tests
         run: node --test tests/homeflow-ledger.test.mjs scripts/homeflow-service-bridge.test.js
+      - name: Bundle private bridge without deploying or creating a Preview Worker
+        run: npx wrangler deploy --config wrangler.homeflow-bridge.toml --dry-run --outdir .wrangler/private-bridge-dryrun

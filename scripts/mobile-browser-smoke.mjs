@@ -32,7 +32,7 @@ try{
     await new Promise(r=>setTimeout(r,300))
   }
   assert.equal(ready,true,'Vite server failed: '+logs.slice(-1500))
-  browser=await webkit.launch()
+  browser=await webkit.launch({executablePath:process.env.KAKEIBO_WEBKIT_EXECUTABLE_PATH||undefined})
   for(const width of [320,375,390,430]){
     const context=await browser.newContext({...devices['iPhone 13'],viewport:{width,height:780}})
     const page=await context.newPage()
@@ -78,6 +78,21 @@ try{
     const errors=[]
     const cardEdits=[],cardAdds=[]
     const alertWrites=[],alertSettings=new Map()
+    const cardRequests=[],requestRecords=new Map()
+    page.on('request',request=>{
+      const url=new URL(request.url())
+      if(!/^\/api\/(?:payment-sources|credit-card-spending-alerts|family-finance\/legacy-card-shares)(?:\/|$)/.test(url.pathname))return
+      const record={method:request.method(),path:url.pathname+url.search,status:'pending'}
+      cardRequests.push(record);requestRecords.set(request,record)
+    })
+    page.on('response',response=>{
+      const record=requestRecords.get(response.request())
+      if(record)record.status=response.status()
+    })
+    page.on('requestfailed',request=>{
+      const record=requestRecords.get(request)
+      if(record)record.status=request.failure()?.errorText||'request failed'
+    })
     let failAlertRead=false,conflictCardSave=false
     const defaultAlerts=name=>({name,alertId:null,enabled:false,lowerEnabled:true,lowerThresholdJpy:100000,
       upperEnabled:true,upperThresholdJpy:300000,cycleStartMonth:10,cycleStartDay:11,version:0})
@@ -235,60 +250,87 @@ try{
     assert.equal(cardEdits[0].closingDay,15)
     assert.deepEqual(cardEdits[0].expected,{sourceType:'standard',statGroup:'card',closingDay:10,isArchived:0})
     // Exercise the real credit-card editor; all finance writes here are local mocks.
-    await cardPicker.click()
-    await page.getByRole('dialog',{name:'管理するカード'}).getByRole('searchbox').fill('サンプルカード1')
-    await page.getByRole('dialog',{name:'管理するカード'}).getByRole('option',{name:'サンプルカード1',exact:true}).click()
-    failAlertRead=true
-    await page.getByRole('button',{name:'カードを編集'}).click()
-    await cardEditor.waitFor()
-    await cardEditor.getByText(/利用額通知を読み込めません/).waitFor()
-    await cardEditor.getByRole('textbox',{name:'カード名'}).fill('通知テストカード')
-    await cardEditor.getByRole('button',{name:'保存',exact:true}).click()
-    await cardEditor.waitFor({state:'hidden'})
-    assert.equal(alertWrites.length,0,'failed read must not overwrite unknown alert preferences')
-    assert.equal(cardEdits.at(-1).alertSettings,undefined,'metadata may save without unknown alert preferences')
-    failAlertRead=false
-    await page.getByRole('button',{name:'カードを編集'}).click()
-    const enabled=cardEditor.getByRole('checkbox',{name:'通知を有効にする'})
-    const lower=cardEditor.getByRole('spinbutton',{name:/下限/})
-    const upper=cardEditor.getByRole('spinbutton',{name:/上限/})
-    await enabled.waitFor()
-    assert.equal(await cardEditor.getByRole('button',{name:'保存',exact:true}).isDisabled(),true,'unchanged alerts should not make the editor dirty')
-    await enabled.check();await lower.fill('120000');await upper.fill('')
-    await cardEditor.getByRole('button',{name:'保存',exact:true}).click()
-    await cardEditor.waitFor({state:'hidden'})
-    assert.equal(alertWrites.at(-1).settings.lowerEnabled,true)
-    assert.equal(alertWrites.at(-1).settings.upperEnabled,false,'blank upper threshold should remain disabled')
-    await page.getByRole('button',{name:'カードを編集'}).click()
-    assert.equal(await lower.inputValue(),'120000');assert.equal(await upper.inputValue(),'')
-    await enabled.uncheck();await cardEditor.getByRole('button',{name:'保存',exact:true}).click()
-    await cardEditor.waitFor({state:'hidden'})
-    await page.getByRole('button',{name:'カードを編集'}).click()
-    assert.equal(await enabled.isChecked(),false)
-    assert.equal(await lower.inputValue(),'120000','disabling notifications must preserve the lower threshold after reload')
-    assert.equal(await upper.inputValue(),'','the unused threshold must not silently re-enable')
-    await enabled.check();await cardEditor.getByRole('button',{name:'保存',exact:true}).click()
-    await cardEditor.waitFor({state:'hidden'})
-    await page.getByRole('button',{name:'カードを編集'}).click()
-    await cardEditor.getByRole('textbox',{name:'カード名'}).fill('通知テストカード修正')
-    await lower.fill('130000')
-    const beforeAlertWrites=alertWrites.length,beforeCardEdits=cardEdits.length
-    conflictCardSave=true
-    await cardEditor.getByRole('button',{name:'保存',exact:true}).click()
-    await cardEditor.getByRole('alert').filter({hasText:/別の端末で変更/}).waitFor()
-    assert.equal(cardEdits.length,beforeCardEdits,'a stale save must not change metadata')
-    assert.equal(alertWrites.length,beforeAlertWrites,'combined save must not post alerts separately')
-    assert.equal(await cardEditor.getByRole('textbox',{name:'カード名'}).inputValue(),'通知テストカード修正','conflict should retain the editable draft')
-    conflictCardSave=false
-    await cardEditor.getByRole('button',{name:'保存',exact:true}).click()
-    await cardEditor.waitFor({state:'hidden'})
-    assert.equal(cardEdits.length,beforeCardEdits+1,'combined metadata/alerts save should use one request')
-    assert.equal(cardEdits.at(-1).alertSettings.lowerThresholdJpy,130000)
-    assert.equal(alertWrites.length,beforeAlertWrites)
-    await page.getByRole('button',{name:'カードを編集'}).click()
-    assert.equal(await lower.inputValue(),'130000')
-    await cardEditor.getByRole('button',{name:'閉じる'}).click()
-    await cardEditor.waitFor({state:'hidden'})
+    let alertStage='read failure remains visible while metadata can be edited'
+    try{
+      await cardPicker.click()
+      await page.getByRole('dialog',{name:'管理するカード'}).getByRole('searchbox').fill('サンプルカード1')
+      await page.getByRole('dialog',{name:'管理するカード'}).getByRole('option',{name:'サンプルカード1',exact:true}).click()
+      failAlertRead=true
+      const [readFailure]=await Promise.all([
+        page.waitForResponse(response=>new URL(response.url()).pathname==='/api/credit-card-spending-alerts'&&
+          new URL(response.url()).searchParams.get('name')==='サンプルカード1'&&response.request().method()==='GET'),
+        page.getByRole('button',{name:'カードを編集'}).click()
+      ])
+      assert.equal(readFailure.status(),503,'the failed-read regression must exercise the intended API response')
+      await cardEditor.waitFor()
+      await cardEditor.getByText(/利用額通知を読み込めません/).waitFor()
+      await cardEditor.getByRole('textbox',{name:'カード名'}).fill('通知テストカード')
+      await cardEditor.getByRole('button',{name:'保存',exact:true}).click()
+      await cardEditor.waitFor({state:'hidden'})
+      assert.equal(alertWrites.length,0,'failed read must not overwrite unknown alert preferences')
+      assert.equal(cardEdits.at(-1).alertSettings,undefined,'metadata may save without unknown alert preferences')
+      alertStage='loaded preferences start clean and allow a single configured threshold'
+      failAlertRead=false
+      await page.getByRole('button',{name:'カードを編集'}).click()
+      const enabled=cardEditor.getByRole('checkbox',{name:'通知を有効にする'})
+      const lower=cardEditor.getByRole('spinbutton',{name:/下限/})
+      const upper=cardEditor.getByRole('spinbutton',{name:/上限/})
+      await enabled.waitFor()
+      assert.equal(await cardEditor.getByRole('button',{name:'保存',exact:true}).isDisabled(),true,'unchanged alerts should not make the editor dirty')
+      await enabled.check();await lower.fill('120000');await upper.fill('')
+      await cardEditor.getByRole('button',{name:'保存',exact:true}).click()
+      await cardEditor.waitFor({state:'hidden'})
+      assert.equal(alertWrites.at(-1).settings.lowerEnabled,true)
+      assert.equal(alertWrites.at(-1).settings.upperEnabled,false,'blank upper threshold should remain disabled')
+      alertStage='disabling and reopening preserves threshold preferences'
+      await page.getByRole('button',{name:'カードを編集'}).click()
+      assert.equal(await lower.inputValue(),'120000');assert.equal(await upper.inputValue(),'')
+      await enabled.uncheck();await cardEditor.getByRole('button',{name:'保存',exact:true}).click()
+      await cardEditor.waitFor({state:'hidden'})
+      await page.getByRole('button',{name:'カードを編集'}).click()
+      assert.equal(await enabled.isChecked(),false)
+      assert.equal(await lower.inputValue(),'120000','disabling notifications must preserve the lower threshold after reload')
+      assert.equal(await upper.inputValue(),'','the unused threshold must not silently re-enable')
+      await enabled.check();await cardEditor.getByRole('button',{name:'保存',exact:true}).click()
+      await cardEditor.waitFor({state:'hidden'})
+      alertStage='renaming and changing a threshold retain the draft after a conflict'
+      await page.getByRole('button',{name:'カードを編集'}).click()
+      await cardEditor.getByRole('textbox',{name:'カード名'}).fill('通知テストカード修正')
+      await lower.fill('130000')
+      const beforeAlertWrites=alertWrites.length,beforeCardEdits=cardEdits.length
+      conflictCardSave=true
+      await cardEditor.getByRole('button',{name:'保存',exact:true}).click()
+      await cardEditor.getByRole('alert').filter({hasText:/別の端末で変更/}).waitFor()
+      assert.equal(cardEdits.length,beforeCardEdits,'a stale save must not change metadata')
+      assert.equal(alertWrites.length,beforeAlertWrites,'combined save must not post alerts separately')
+      assert.equal(await cardEditor.getByRole('textbox',{name:'カード名'}).inputValue(),'通知テストカード修正','conflict should retain the editable draft')
+      alertStage='retry saves metadata and alerts in one request and reloads them'
+      conflictCardSave=false
+      await cardEditor.getByRole('button',{name:'保存',exact:true}).click()
+      await cardEditor.waitFor({state:'hidden'})
+      assert.equal(cardEdits.length,beforeCardEdits+1,'combined metadata/alerts save should use one request')
+      assert.equal(cardEdits.at(-1).alertSettings.lowerThresholdJpy,130000)
+      assert.equal(alertWrites.length,beforeAlertWrites)
+      await page.getByRole('button',{name:'カードを編集'}).click()
+      assert.equal(await lower.inputValue(),'130000')
+      await cardEditor.getByRole('button',{name:'閉じる'}).click()
+      await cardEditor.waitFor({state:'hidden'})
+    }catch(error){
+      const ui=await page.evaluate(()=>({
+        picker:document.querySelector('.card-main-controls .mobile-choice-trigger')?.textContent?.trim(),
+        dialogs:[...document.querySelectorAll('[role="dialog"]')].map(dialog=>({
+          name:dialog.getAttribute('aria-label'),text:dialog.textContent?.trim(),
+          inputs:[...dialog.querySelectorAll('input')].map(input=>({
+            label:input.getAttribute('aria-label')||input.closest('label')?.textContent?.trim(),
+            type:input.type,value:input.value,checked:input.checked,disabled:input.disabled})),
+          buttons:[...dialog.querySelectorAll('button')].map(button=>({text:button.textContent?.trim(),disabled:button.disabled}))
+        }))
+      })).catch(diagnosticError=>({unavailable:String(diagnosticError)}))
+      console.error('Credit-card alert regression failed',JSON.stringify({width,stage:alertStage,
+        failAlertRead,conflictCardSave,requests:cardRequests.slice(-30),
+        savedCards:cardEdits.length,savedAlerts:alertWrites.length,browserErrors:errors,ui},null,2))
+      throw error
+    }
     await page.getByRole('button',{name:'カードを追加'}).click()
     const addEditor=page.getByRole('dialog',{name:'カードを追加',exact:true})
     await addEditor.waitFor()

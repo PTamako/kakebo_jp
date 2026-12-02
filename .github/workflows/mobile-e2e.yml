@@ -4,26 +4,10 @@ on:
   # This is CI-only; it never deploys Pages or Workers.
   push:
     branches: [main]
-    paths:
-      - 'src/**'
-      - 'functions/api/**'
-      - 'public/**'
-      - 'vite.config.js'
-      - 'package.json'
-      - 'package-lock.json'
-      - 'scripts/mobile-browser-smoke.mjs'
-      - '.github/workflows/mobile-e2e.yml'
   pull_request:
-    paths:
-      - 'src/**'
-      - 'functions/api/**'
-      - 'public/**'
-      - 'vite.config.js'
-      - 'package.json'
-      - 'package-lock.json'
-      - 'scripts/mobile-browser-smoke.mjs'
-      - '.github/workflows/mobile-e2e.yml'
   workflow_dispatch:
+permissions:
+  contents: read
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
@@ -39,7 +23,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: '22'
+          node-version-file: .node-version
           cache: npm
       - run: npm ci
       - name: Install isolated WebKit runner and retain locked application dependencies
@@ -48,3 +32,7 @@ jobs:
           ln -s "$RUNNER_TEMP/kakeibo-webkit-runner/node_modules/playwright" node_modules/playwright
           ln -s "$RUNNER_TEMP/kakeibo-webkit-runner/node_modules/playwright-core" node_modules/playwright-core
       - run: node scripts/mobile-browser-smoke.mjs
+      - name: Verify production page loading and identity boundaries
+        run: node scripts/page-loading-smoke.mjs
+      - name: Verify device readiness without modifying saved drafts
+        run: node scripts/device-check-browser.mjs

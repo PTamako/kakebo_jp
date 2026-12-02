@@ -22,6 +22,7 @@ defineProps({
     <details class="finance-panel finance-disclosure device-privacy-panel">
       <summary>端末のプライバシー設定</summary>
       <slot name="privacy"/>
+      <p><a href="/device-check.html">この端末の保存・オフライン起動を確認</a></p>
     </details>
     <details class="finance-panel finance-disclosure" @toggle="$event.target.open&&onOpenReceipts?.()">
       <summary>バックアップ・復元</summary>

@@ -1,25 +1,15 @@
 <script setup>
-import {ref,computed,provide,onMounted,onUnmounted,watch} from 'vue'
-import FamilyFinanceProposals from './FamilyFinanceProposals.vue'
+import {ref,computed,provide,onMounted,onUnmounted,watch,defineAsyncComponent} from 'vue'
 import FamilyRecurringFinance from './FamilyRecurringFinance.vue'
-import MemberPersonalPoints from './MemberPersonalPoints.vue'
-import MemberPointAssetActions from './MemberPointAssetActions.vue'
-import MemberPointAssetReversals from './MemberPointAssetReversals.vue'
-import MemberPrepaidTopups from './MemberPrepaidTopups.vue'
 import MemberAssetTransferFields from './MemberAssetTransferFields.vue'
 import {submitMemberPersonalTransfer} from './member-asset-transfer-submit.js'
-import MemberCardUsage from './MemberCardUsage.vue'
-import SbiPortfolio from './SbiPortfolio.vue'
 import {memberInvestmentSnapshot} from './member-investment-view.js'
-import MemberFixedCosts from './MemberFixedCosts.vue'
 import FamilySharedMutationRequests from './FamilySharedMutationRequests.vue'
-import TransactionForm from './TransactionForm.vue'
 import {parseEntries,parseReceipt,ocrImage} from './parse.js'
 import {readMemberDeviceState,writeMemberDeviceState} from './draft-store.js'
 import {stageMemberReceiptOutbox,bindMemberReceiptOutbox,readMemberReceiptOutbox,removeMemberReceiptOutbox} from './member-receipt-outbox.js'
 import {memberDraftSnapshot,verifiedMemberDraft} from './member-draft-safety.js'
 import {compressReceiptImage} from './receipt-image.js'
-import EntryInputPage from './EntryInputPage.vue'
 import {ICON_LIBRARY} from './icon-library.js'
 import {encryptBackupBlob,decryptBackupBlob} from './backup-encryption.js'
 import {collectMemberArchive,verifiedArchiveImage} from './member-private-archive.js'
@@ -29,21 +19,23 @@ import {parseRepeatedExpense} from './natural-repeat.js'
 import {memberPaymentChoices as buildMemberPaymentChoices,resolveMemberPayment} from './member-payment-choices.js'
 import {ledgerPaymentLabel} from './ledger-payment-label.js'
 import {isOwnHouseholdEntry} from './shared-ledger-edit.js'
-import BottomNavigation from './BottomNavigation.vue'
 import OriginalKakeiboPages from './OriginalKakeiboPages.vue'
-import ManagementPage from './pages/ManagementPage.vue'
-import MobileMerchantRulesPanel from './MobileMerchantRulesPanel.vue'
 import {bestMerchantRule} from './merchant-rule-match.js'
-import MemberReceiptManagement from './MemberReceiptManagement.vue'
 import MobileChoiceSheet from './MobileChoiceSheet.vue'
-import MobileCardEditorSheet from './MobileCardEditorSheet.vue'
-import LedgerEntryContent from './LedgerEntryContent.vue'
-import LedgerTypeFilter from './LedgerTypeFilter.vue'
-import AssetsPage from './pages/AssetsPage.vue'
-import StatisticsPage from './pages/StatisticsPage.vue'
 import {makeFamilyStatsContext} from './family-stats-context.js'
-import LedgerPage from './pages/LedgerPage.vue'
 import {makeFamilyLedgerContext} from './family-ledger-context.js'
+// These slots are first rendered by the corresponding management section.
+// Keep the ref-driven submit/editor components above synchronous so their
+// methods are available as soon as an associated action becomes visible.
+const MemberPersonalPoints=defineAsyncComponent(()=>import('./MemberPersonalPoints.vue'))
+const MemberPointAssetActions=defineAsyncComponent(()=>import('./MemberPointAssetActions.vue'))
+const MemberPointAssetReversals=defineAsyncComponent(()=>import('./MemberPointAssetReversals.vue'))
+const MemberPrepaidTopups=defineAsyncComponent(()=>import('./MemberPrepaidTopups.vue'))
+const MemberCardUsage=defineAsyncComponent(()=>import('./MemberCardUsage.vue'))
+const SbiPortfolio=defineAsyncComponent(()=>import('./SbiPortfolio.vue'))
+const MemberFixedCosts=defineAsyncComponent(()=>import('./MemberFixedCosts.vue'))
+const MobileMerchantRulesPanel=defineAsyncComponent(()=>import('./MobileMerchantRulesPanel.vue'))
+const MemberReceiptManagement=defineAsyncComponent(()=>import('./MemberReceiptManagement.vue'))
 const props=defineProps({
  user:{type:Object,required:true},
  theme:{type:String,required:true},

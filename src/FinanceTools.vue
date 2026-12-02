@@ -932,7 +932,7 @@ async function downloadFullBackup(){
     const encrypted=backupPassword.value.length>0
     const output=encrypted?await encryptBackupBlob(archive,backupPassword.value):archive
     const url=URL.createObjectURL(output),a=document.createElement('a')
-    a.href=url;a.download='kakeibo-complete-backup-'+new Date().toISOString().slice(0,10)+(encrypted?'.kbe':'.zip')
+    a.href=url;a.download='kakeibo-ledger-with-receipts-'+new Date().toISOString().slice(0,10)+(encrypted?'.kbe':'.zip')
     document.body.appendChild(a);a.click();a.remove()
     setTimeout(()=>URL.revokeObjectURL(url),60000)
     backupPassword.value=''
@@ -1956,7 +1956,13 @@ function onCardRemove(value){
     <template #backup>
 
     
-    <p>JSON：帳簿のみ／ZIP：帳簿と画像。画像は非公開で、既存画像は上書きしません。</p>
+    <p>帳簿の明細と設定を保存・復元します。JSONは明細と設定、ZIPは画像も含みます。既存の明細・画像は保持します。</p>
+    <details class="backup-scope-note">
+      <summary>このバックアップで復元できる範囲</summary>
+      <p>家庭全体の口座所有者、承認履歴、他のメンバーの個人データは、この帳簿バックアップには含まれません。</p>
+      <p>家庭全体の復旧には、管理者が家計簿・HomeFlowのデータベースと画像をまとめた暗号化復旧パッケージを使用します。</p>
+      <a href="/disaster-recovery-guide.txt" download="kakeibo-disaster-recovery-guide.txt">管理者向け復旧手順を保存</a>
+    </details>
     <label class="backup-password-label">暗号化パスワード（任意）<input v-model="backupPassword" type="password" autocomplete="off" minlength="10" maxlength="128" placeholder="10文字以上・端末に保存しません" /></label>
     <div class="finance-actions backup-actions"><button type="button" :disabled="busy||backupBusy||!loaded" @click="downloadBackup">{{backupBusy ? 'バックアップ作成中…' : '帳簿JSONを保存'}}</button><label class="backup-upload" :class="{ 'is-disabled': busy||backupBusy||!loaded }">バックアップを選択<input type="file" accept=".json,.zip,.kbe,application/json,application/zip,application/octet-stream" :disabled="busy||backupBusy||!loaded" @change="preview"></label></div>
     <div class="backup-receipt-group">

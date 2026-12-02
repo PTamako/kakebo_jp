@@ -52,6 +52,13 @@ test('member workspace keeps five familiar tabs, but uses only SSO personal and 
  assert.match(workspace,/owner_user_id===props\.user\.user_id/);
  assert.match(workspace,/user-id="user\.user_id"/);
  assert.match(workspace,/FamilyRecurringFinance/);
- assert.match(workspace,/FamilyFinanceProposals/);
+ // Normal member entry actions use this mounted, identity-scoped approval
+ // adapter. FamilyFinanceProposals belonged to the separate advanced tools
+ // screen and its former unused import proved no workspace behavior.
+ assert.match(workspace,/import FamilySharedMutationRequests from '.\/FamilySharedMutationRequests.vue'/);
+ assert.match(workspace,/<FamilySharedMutationRequests ref="sharedMutationRef" headless\s+:key="'member-ledger-submit:'\+user.user_id"\s+:user-id="user.user_id" :household-id="user.household_id"/);
+ assert.match(workspace,/await sharedMutationRef.value\?\.submitEntry\(/);
+ assert.match(workspace,/await sharedMutationRef.value\?\.submitMutation\(action,original,/);
+ assert.match(workspace,/await sharedMutationRef.value\?\.submitRestore\(row\)/);
  assert.doesNotMatch(workspace,/\bapi\('payment-sources'\)|\bapi\('investment-portfolio'\)|\/api\/auth\/login/);
 });

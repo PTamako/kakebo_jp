@@ -67,7 +67,7 @@ try{
   // Exercise the actual logged-in page tree with synthetic, non-sensitive
   // financial data. The original unauthenticated test cannot catch management
   // form overflow or tab navigation regressions.
-  for(const width of [320,390]){
+  for(const width of [320,375,390,402,430]){
     const context=await browser.newContext({...devices['iPhone 13'],viewport:{width,height:780}})
     await context.addInitScript(() => {
       sessionStorage.setItem('kakeibo-device-session','f'.repeat(64))
@@ -224,11 +224,69 @@ try{
         data={ok:true,posted:true,entryId:3}
       }
       else if(p==='prepaid-assets')data={cards:[],latestUsage:null,latestCharge:null}
-      else if(p==='investment-portfolio')data={holdings:[],plans:[],prices:[]}
+      else if(p==='investment-portfolio')data={month:u.searchParams.get('month'),
+        holdings:[],plans:[],prices:[],transfers:[],valuation:{value:0,pnl:0},
+        reconciliation:{monthly_amount:0,registered:0,planned_difference:0,unregistered:0,funded:0,pending:0}}
       await route.fulfill({status:200,contentType:'application/json',body:JSON.stringify(data)})
     })
     await page.goto(host,{waitUntil:'domcontentloaded'})
     await page.locator('.bottom-nav').waitFor()
+    // The purchase history card must align the visible month field with its
+    // actions at every supported mobile width, not just avoid page scrolling.
+    await page.getByRole('navigation',{name:'メインメニュー'}).getByRole('button',{name:'残高'}).click()
+    await page.getByRole('tab',{name:'投資信託',exact:true}).click()
+    const historyCard=page.locator('.sbi-investment-activity')
+    const purchaseMonth=historyCard.locator('input[type=month]')
+    await purchaseMonth.waitFor({state:'visible'})
+    const measurePurchaseMonth=()=>historyCard.evaluate(card=>{
+      const row=card.querySelector('.sbi-activity-month')
+      const label=row.querySelector(':scope > span')
+      const picker=row.querySelector('.sbi-activity-month-picker')
+      const input=picker.querySelector('input')
+      const actions=card.querySelector('.sbi-activity-actions').getBoundingClientRect()
+      const c=card.getBoundingClientRect(),r=row.getBoundingClientRect(),l=label.getBoundingClientRect()
+      const p=picker.getBoundingClientRect(),i=input.getBoundingClientRect()
+      const range=document.createRange()
+      range.selectNodeContents(label)
+      return {cardRight:c.right,cardLeft:c.left,rowRight:r.right,rowLeft:r.left,
+        labelRight:l.right,labelLines:range.getClientRects().length,
+        pickerLeft:p.left,pickerRight:p.right,pickerWidth:p.width,pickerHeight:p.height,
+        inputLeft:i.left,inputRight:i.right,actionsLeft:actions.left,actionsRight:actions.right,
+        hit:document.elementFromPoint(p.left+p.width/2,p.top+p.height/2)===input}
+    })
+    const checkPurchaseMonth=layout=>{
+      const detail=' at '+width+'px: '+JSON.stringify(layout)
+      assert.equal(layout.labelLines,1,'Purchase month label must stay on one line'+detail)
+      assert.ok(layout.pickerLeft-layout.labelRight>=7,'Purchase month label must not overlap field'+detail)
+      assert.ok(layout.pickerWidth>=100&&layout.pickerHeight>=44,'Purchase month must remain usable'+detail)
+      assert.ok(layout.rowLeft>=layout.cardLeft&&layout.rowRight<=layout.cardRight,'Purchase month row must stay inside card'+detail)
+      assert.ok(Math.abs(layout.rowLeft-layout.actionsLeft)<=1&&Math.abs(layout.pickerRight-layout.actionsRight)<=1,
+        'Purchase month must align with the action row and keep the card padding'+detail)
+      assert.ok(layout.pickerRight<=layout.rowRight+1&&layout.inputRight<=layout.pickerRight+1&&layout.inputLeft>=layout.pickerLeft-1,
+        'Native month input must stay inside its visible field'+detail)
+    }
+    await purchaseMonth.scrollIntoViewIfNeeded()
+    const purchaseLayout=await measurePurchaseMonth()
+    checkPurchaseMonth(purchaseLayout)
+    assert.ok(purchaseLayout.hit,'The native month input must receive taps at '+width+'px')
+    const selectedMonth=(await purchaseMonth.inputValue())==='2026-01'?'2026-02':'2026-01'
+    await Promise.all([
+      page.waitForRequest(req=>{const url=new URL(req.url());return req.method()==='GET'&&url.pathname.endsWith('/investment-portfolio')&&url.searchParams.get('month')===selectedMonth}),
+      purchaseMonth.fill(selectedMonth)
+    ])
+    await page.waitForFunction(expected=>document.querySelector('.sbi-activity-month-picker > span')?.textContent===expected,
+      selectedMonth.slice(0,4)+'年'+Number(selectedMonth.slice(5,7))+'月')
+    assert.equal(await purchaseMonth.inputValue(),selectedMonth,'Month selection must persist')
+    checkPurchaseMonth(await measurePurchaseMonth())
+    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth-innerWidth)<=2,
+      'Balance page must not overflow at '+width+'px')
+    // Keep the comprehensive authenticated management smoke at its original
+    // two widths; the additional widths exercise the targeted balance fix.
+    if(width!==320&&width!==390){
+      assert.deepEqual(errors,[],'Authenticated balance WebKit errors at '+width)
+      await context.close()
+      continue
+    }
     await page.getByRole('navigation',{name:'メインメニュー'}).getByRole('button',{name:'明細'}).click()
     await page.locator('.ledger').first().waitFor()
     await page.waitForTimeout(200)

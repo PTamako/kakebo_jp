@@ -38,6 +38,7 @@ const navSupport = ref({})
 const holdingKey = h => h.fund_code + ':' + h.account_type
 const today = () => new Date().toLocaleDateString('sv-SE')
 const month = ref(today().slice(0, 7))
+const activityMonthLabel = computed(() => month.value ? month.value.slice(0,4)+'年'+Number(month.value.slice(5,7))+'月' : '月を選択')
 const data = ref(null)
 const loading = ref(false)
 const saving = ref(false)
@@ -601,7 +602,11 @@ onUnmounted(() => { if(checkTimer!==null)clearTimeout(checkTimer); for (const ti
           
           <div class="sbi-activity-month">
             <span>対象月</span>
-            <input v-model="month" type="month" aria-label="買付履歴の対象月" @change="load" />
+            <label class="sbi-activity-month-picker">
+              <span aria-hidden="true">{{activityMonthLabel}}</span>
+              <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>
+              <input v-model="month" type="month" aria-label="買付履歴の対象月" @change="load" />
+            </label>
           </div>
           <div v-if="!investmentActivities.length" class="sbi-empty">この月の買付履歴はありません</div>
           <div v-for="t in (showAllActivity ? investmentActivities : investmentActivities.slice(0,5))" :key="'activity-'+t.id" class="sbi-activity-row">
@@ -1113,7 +1118,7 @@ onUnmounted(() => { if(checkTimer!==null)clearTimeout(checkTimer); for (const ti
 .sbi-manage-action-links{display:flex;align-items:center;justify-content:flex-end;flex-wrap:wrap;gap:6px;min-width:0}
 .sbi-manage-action-links a.sbi-text-action{display:inline-flex;align-items:center;justify-content:center;min-height:40px;padding:6px 9px;border-radius:9px;border:1px solid var(--line);background:var(--paper);color:var(--blue-dark);text-decoration:none;white-space:nowrap;font-size:11px;font-weight:750}
 .sbi-manage-action-links button{white-space:nowrap}
-.sbi-activity-body{display:grid;gap:9px}
+.sbi-activity-body{display:grid;grid-template-columns:minmax(0,1fr);gap:9px;min-width:0;max-width:100%;box-sizing:border-box}
 .sbi-activity-actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px}
 .sbi-activity-actions button,.sbi-activity-actions a{display:flex;align-items:center;justify-content:center;min-width:0;min-height:44px;padding:8px;border-radius:11px;font-size:12px;font-weight:750;text-align:center;text-decoration:none;box-sizing:border-box}
 .sbi-activity-main{background:var(--blue);color:#fff;border:1px solid var(--blue)}
@@ -1121,7 +1126,14 @@ onUnmounted(() => { if(checkTimer!==null)clearTimeout(checkTimer); for (const ti
 .sbi-activity-external{grid-column:auto}
 .sbi-activity-month{display:grid;grid-template-columns:max-content minmax(0,1fr);align-items:center;gap:9px;min-width:0;color:var(--muted);font-size:11px;font-weight:700}
 .sbi-activity-month>span{white-space:nowrap}
-.sbi-activity-month input{width:100%;min-width:0;max-width:100%;padding:8px 9px;min-height:44px;box-sizing:border-box;border-radius:10px;border:1px solid var(--line);background:var(--card);color:var(--ink);font-size:16px}
+/* Draw the field's border on the grid-constrained label, not on iOS's
+   native month control (whose intrinsic sizing can exceed its grid cell).
+   The native control remains the only focusable and interactive element. */
+.sbi-activity-month-picker{position:relative;display:flex;align-items:center;justify-content:space-between;gap:8px;min-width:0;max-width:100%;min-height:44px;box-sizing:border-box;padding:0 10px;border-radius:10px;border:1px solid var(--line);background:var(--card);color:var(--ink);overflow:hidden;cursor:pointer}
+.sbi-activity-month-picker>span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:16px;font-weight:750}
+.sbi-activity-month-picker>svg{flex:none;width:16px;height:16px;color:var(--muted)}
+.sbi-activity-month-picker:focus-within{outline:2px solid var(--blue-dark);outline-offset:-2px}
+.sbi-activity-month-picker input{position:absolute;inset:0;opacity:0;width:100%!important;min-width:0!important;max-width:100%!important;height:100%;min-height:44px;box-sizing:border-box;margin:0!important;padding:0!important;border:0!important;font-size:16px;cursor:pointer}
 .sbi-activity-row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;align-items:center;padding:9px 0;border-top:1px solid var(--line)}
 .sbi-activity-row .sbi-row-main{display:grid;gap:2px;min-width:0}
 .sbi-activity-row .sbi-row-main strong{font-size:12px}

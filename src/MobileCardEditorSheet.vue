@@ -286,15 +286,14 @@ onBeforeUnmount(()=>{
                     <span>通知を有効にする</span>
                   </label>
                 </div>
-                <p class="card-editor-hint">期間開始日から本日までの記帳済み支出を集計します。チャージ・返済などの資金移動は含みません。不要な通知の金額は空欄にできます。通知をオフにしても金額と期間は保存されます。</p>
                 <label class="card-editor-field">
-                  <span>下限（到達時に通知・円）</span>
+                  <span>下限（下回ると通知・円）</span>
                   <input v-model="lowerThreshold" type="number" min="1" max="100000000"
                     inputmode="numeric" :disabled="saving||busy||alertLoading||!alertEnabled"
                     placeholder="例：100000" />
                 </label>
                 <label class="card-editor-field">
-                  <span>上限（到達時に通知・円）</span>
+                  <span>上限（超えると通知・円）</span>
                   <input v-model="upperThreshold" type="number" min="1" max="100000000"
                     inputmode="numeric" :disabled="saving||busy||alertLoading||!alertEnabled"
                     placeholder="例：300000" />

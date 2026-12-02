@@ -78,6 +78,26 @@ try{
     const errors=[]
     const cardEdits=[],cardAdds=[]
     const alertWrites=[],alertSettings=new Map()
+    const variableToday=new Date(Date.now()+32400000).toISOString().slice(0,10)
+    const variableMonth=offset=>{
+      const [year,month]=variableToday.slice(0,7).split('-').map(Number)
+      return new Date(Date.UTC(year,month-1+offset,1)).toISOString().slice(0,7)
+    }
+    const variablePlanId='11111111-1111-4111-8111-111111111112'
+    const variablePlans=[{id:variablePlanId,name:'オクトパスエナジー',
+      category:'日用品',paymentSource:'現金',startMonth:variableMonth(-3),
+      intervalMonths:1,budgetJpy:9000,enabled:true}]
+    const variableBills=[
+      {planId:variablePlanId,periodMonth:variableMonth(-3),status:'posted',amountJpy:2900,
+        expenseDate:variableMonth(-3)+'-10',postedEntryId:2,sourceType:'manual'},
+      {planId:variablePlanId,periodMonth:variableMonth(-1),status:'draft',amountJpy:3100,
+        expenseDate:variableToday,sourceType:'document'},
+      {planId:variablePlanId,periodMonth:variableMonth(0),status:'draft',amountJpy:4200,
+        expenseDate:variableToday,sourceType:'document'},
+      {planId:variablePlanId,periodMonth:variableMonth(1),status:'draft',amountJpy:4800,
+        expenseDate:variableMonth(1)+'-01',sourceType:'manual'}
+    ]
+    const variableRequests=[],variableWrites=[],ledgerWrites=[]
     const cardRequests=[],requestRecords=new Map()
     page.on('request',request=>{
       const url=new URL(request.url())
@@ -105,6 +125,9 @@ try{
     await page.route('**/api/**',async route=>{
       const u=new URL(route.request().url())
       const p=u.pathname.replace(/^\/api\//,'')
+      if(p.startsWith('variable-recurring'))variableRequests.push({
+        method:route.request().method(),path:p+u.search})
+      if(p==='entries'&&route.request().method()!=='GET')ledgerWrites.push(route.request().postDataJSON())
       let data=[]
       // Production startup now requires a verified HomeFlow /me response.
       // Test only: use a synthetic identity, never a legacy device token.
@@ -178,15 +201,27 @@ try{
       else if(p==='merchant-payment-rules')data=[{keyword:'テスト商店',payment_source:'テストカード'}]
       else if(p==='entry-years')data=[{year:String(new Date().getFullYear()),count:1}]
       else if(p==='job-health')data=[]
-      else if(p==='variable-recurring')data={
-        plans:[{id:'11111111-1111-4111-8111-111111111112',name:'オクトパスエナジー',
-          category:'日用品',paymentSource:'テストカード',
-          startMonth:'2026-11',intervalMonths:1,budgetJpy:null,enabled:true}],
-        bills:[{planId:'11111111-1111-4111-8111-111111111112',
-          periodMonth:new Date(Date.now()+32400000).toISOString().slice(0,7),
-          status:'draft',amountJpy:4200,
-          expenseDate:new Date(Date.now()+32400000).toISOString().slice(0,10),
-          sourceType:'document'}]
+      else if(p==='variable-recurring'&&route.request().method()==='GET')data={
+        plans:variablePlans,bills:variableBills,postedPeriods:[],reviewStartMonth:variableMonth(-3)
+      }
+      else if(p==='variable-recurring/'+variablePlanId+'/bill'&&route.request().method()==='POST'){
+        const body=route.request().postDataJSON()
+        variableWrites.push({action:'save',body})
+        const existing=variableBills.find(b=>b.periodMonth===body.periodMonth)
+        assert.notEqual(existing?.status,'posted','the UI must not edit a posted bill')
+        const draft={...existing,...body,planId:variablePlanId,status:'draft',sourceType:'manual'}
+        if(existing)Object.assign(existing,draft)
+        else variableBills.push(draft)
+        data={ok:true,status:'draft'}
+      }
+      else if(p==='variable-recurring/'+variablePlanId+'/confirm'&&route.request().method()==='POST'){
+        const body=route.request().postDataJSON()
+        const bill=variableBills.find(b=>b.periodMonth===body.periodMonth)
+        assert.equal(bill?.status,'draft','only a saved draft may be confirmed')
+        assert.ok(bill.amountJpy>0&&bill.expenseDate&&bill.expenseDate<=variableToday)
+        variableWrites.push({action:'confirm',body})
+        bill.status='posted';bill.postedEntryId=3
+        data={ok:true,posted:true,entryId:3}
       }
       else if(p==='prepaid-assets')data={cards:[],latestUsage:null,latestCharge:null}
       else if(p==='investment-portfolio')data={holdings:[],plans:[],prices:[]}
@@ -508,6 +543,67 @@ try{
       await billSheet.getByRole('button',{name:'フォームを閉じる',exact:true}).click()
       await billSheet.waitFor({state:'hidden'})
     }
+    // A variable plan's newest draft must not hide omitted service months or
+    // older unposted invoices. Merely reviewing candidates never writes money.
+    const variableManager=page.locator('.variable-costs')
+    await variableManager.getByRole('button',{name:/未記帳分を確認/}).click()
+    const variableReview=page.locator('#variable-unposted-review')
+    await variableReview.waitFor()
+    const reviewRows=variableReview.locator('.variable-review-item')
+    assert.equal(await reviewRows.count(),4,'review must include missing, older, current and scheduled bills at '+width)
+    assert.equal(await reviewRows.filter({hasText:variableMonth(-3)}).count(),0,
+      'a posted service month must not appear as an omission')
+    assert.ok(variableRequests.some(r=>r.method==='GET'&&r.path==='variable-recurring?review=1'),
+      'review must request complete historical coverage')
+    assert.deepEqual(variableWrites,[],'opening an unposted review must remain read-only')
+    assert.deepEqual(ledgerWrites,[],'review must not directly create ledger entries')
+    const reviewOverflow=await variableReview.evaluate(node=>node.scrollWidth-node.clientWidth)
+    assert.ok(reviewOverflow<=2,'Unposted review must fit the '+width+'px screen')
+    if(process.env.KAKEIBO_MOBILE_SCREENSHOT_DIR)await variableManager.screenshot({
+      path:process.env.KAKEIBO_MOBILE_SCREENSHOT_DIR+'/variable-review-'+width+'.png'})
+    const oldDraftRow=variableReview.locator('.variable-review-item[data-period-month="'+variableMonth(-1)+'"]')
+    await oldDraftRow.getByRole('button',{name:/請求を確認/}).click()
+    const reviewBillSheet=page.getByRole('dialog',{name:/請求を確認/})
+    await reviewBillSheet.waitFor()
+    assert.equal(await reviewBillSheet.locator('input[type=month]').inputValue(),variableMonth(-1),
+      'review must open the selected old service month, not the newest draft')
+    assert.equal(await reviewBillSheet.getByRole('textbox',{name:'実際の請求額（円）'}).inputValue(),'3,100')
+    await reviewBillSheet.getByRole('textbox',{name:'実際の請求額（円）'}).fill('3300')
+    await reviewBillSheet.getByText('変更内容を保存してから記帳してください。',{exact:true}).waitFor()
+    assert.equal(await reviewBillSheet.getByRole('button',{name:'確認して記帳',exact:true}).isDisabled(),true,
+      'unsaved amount edits must not confirm the stale saved charge')
+    await reviewBillSheet.getByRole('button',{name:'フォームを閉じる',exact:true}).click()
+    await reviewBillSheet.waitFor({state:'hidden'})
+    const missingRow=variableReview.locator('.variable-review-item[data-period-month="'+variableMonth(-2)+'"]')
+    await missingRow.getByRole('button',{name:/請求を入力/}).click()
+    await reviewBillSheet.waitFor()
+    assert.equal(await reviewBillSheet.locator('input[type=month]').inputValue(),variableMonth(-2))
+    assert.equal(await reviewBillSheet.getByRole('textbox',{name:'実際の請求額（円）'}).inputValue(),'',
+      'a missing invoice must not use the reference budget as an actual charge')
+    assert.deepEqual(variableWrites,[],'opening a missing month must not even save a draft')
+    await reviewBillSheet.getByRole('textbox',{name:'実際の請求額（円）'}).fill('3250')
+    await reviewBillSheet.getByLabel('記帳日（カード立替日など・変更可能）').fill(variableMonth(-2)+'-12')
+    await Promise.all([
+      page.waitForResponse(response=>new URL(response.url()).pathname==='/api/variable-recurring'&&
+        response.request().method()==='GET'),
+      reviewBillSheet.getByRole('button',{name:'下書きを保存',exact:true}).click()
+    ])
+    assert.equal(variableWrites.length,1,'saving an invoice must only save one draft')
+    assert.equal(variableWrites[0].action,'save')
+    assert.equal(variableWrites[0].body.periodMonth,variableMonth(-2))
+    assert.equal(variableWrites[0].body.amountJpy,3250)
+    assert.equal(variableBills.find(b=>b.periodMonth===variableMonth(-2)).status,'draft')
+    await page.evaluate(()=>{window.confirm=()=>true})
+    await reviewBillSheet.getByRole('button',{name:'確認して記帳',exact:true}).click()
+    await reviewBillSheet.waitFor({state:'hidden'})
+    assert.deepEqual(variableWrites.map(w=>w.action),['save','confirm'],
+      'only explicit confirmation may record the saved historical invoice')
+    assert.equal(variableWrites[1].body.periodMonth,variableMonth(-2))
+    assert.equal(await missingRow.count(),0,'confirmed month must disappear from the unposted review')
+    assert.equal(await reviewRows.count(),3,'other unposted invoices must remain after confirmation')
+    assert.deepEqual(ledgerWrites,[],'confirmation must use the guarded variable-bill API')
+    await variableManager.getByRole('button',{name:/候補を閉じる/}).click()
+    await variableReview.waitFor({state:'hidden'})
     assert.equal(await page.evaluate(()=>document.body.style.overflow),'')
     const recurringOverflow=await page.evaluate(()=>document.documentElement.scrollWidth-innerWidth)
     assert.ok(recurringOverflow<=2,'Recurrence bottom-sheet overflow at '+width)

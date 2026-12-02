@@ -3,7 +3,7 @@ import {computed,onMounted,ref,watch,nextTick} from 'vue'
 import RecurringFormSheet from './RecurringFormSheet.vue'
 import RecurringCostOverview from './RecurringCostOverview.vue'
 import AmountInput from './AmountInput.vue'
-import {selectPendingBill} from './variable-recurring-display.js'
+import {selectPendingBill,buildVariableBillReview,variableBillReviewStartMonth} from './variable-recurring-display.js'
 const props=defineProps({
  api:{type:Function,required:true},
  categories:{type:Array,default:()=>[]},
@@ -17,7 +17,8 @@ const today=()=>new Date(Date.now()+32400000).toISOString().slice(0,10)
 const thisMonth=()=>today().slice(0,7)
 const yen=n=>'¥'+Number(n||0).toLocaleString('ja-JP')
 const ready=ref(false),busy=ref(false),error=ref(''),notice=ref('')
-const plans=ref([]),bills=ref([])
+const plans=ref([]),bills=ref([]),postedPeriods=ref([])
+const reviewOpen=ref(false)
 const expanded=ref(false),planEditor=ref(false),billEditor=ref(false)
 const planEditorElement=ref(null),billEditorElement=ref(null)
 function focusVariableEditor(node){
@@ -59,7 +60,11 @@ const canSaveBill=computed(()=>!!chosenPlan.value?.enabled&&
     Number(invoice.value.amountJpy)<=10000000))&&
  (!invoice.value.serviceStart||!invoice.value.serviceEnd||
   invoice.value.serviceStart<=invoice.value.serviceEnd))
-const canConfirm=computed(()=>chosenSaved.value?.status==='draft'&&
+const billHasChanges=computed(()=>!!chosenSaved.value&&(
+ (invoice.value.amountJpy===''?null:Number(invoice.value.amountJpy))!==chosenSaved.value.amountJpy||
+ ['expenseDate','paidDate','serviceStart','serviceEnd'].some(key=>
+  (invoice.value[key]||'')!==(chosenSaved.value[key]||''))))
+const canConfirm=computed(()=>chosenPlan.value?.enabled&&!billHasChanges.value&&chosenSaved.value?.status==='draft'&&
  Number(chosenSaved.value.amountJpy)>0&&
  !!chosenSaved.value.expenseDate&&chosenSaved.value.expenseDate<=today())
 function latestPeriod(p){
@@ -74,7 +79,10 @@ function latestPeriod(p){
 const displayedPeriod=p=>selectPendingBill(p,bills.value)?.periodMonth||latestPeriod(p)
 const billFor=p=>bills.value.find(b=>b.planId===p.id&&b.periodMonth===displayedPeriod(p))
 const latestKnownAmount=computed(()=>plans.value.reduce((sum,p)=>sum+Number(billFor(p)?.amountJpy||0),0))
-const pendingDraftCount=computed(()=>bills.value.filter(b=>b.status==='draft').length)
+const unpostedReview=computed(()=>buildVariableBillReview(plans.value,
+ [...bills.value,...postedPeriods.value],today()))
+const reviewClipped=computed(()=>plans.value.some(p=>p.enabled&&p.startMonth<variableBillReviewStartMonth(today())))
+const reviewStatusLabel={missing:'請求待ち',incomplete:'入力待ち',ready:'記帳可能',scheduled:'自動記帳待ち'}
 const billLabel=p=>{
  if(!p.enabled)return '停止中'
  const b=billFor(p)
@@ -90,11 +98,17 @@ async function api(path,opt={}){
 async function refresh(){
  busy.value=true;error.value=''
  try{
-  const res=await api('')
-  if(!Array.isArray(res.plans)||!Array.isArray(res.bills))throw Error('データ形式が不正です')
-  plans.value=res.plans;bills.value=res.bills;ready.value=true
- }catch(e){error.value=String(e.message||e);ready.value=false}
+  const res=await api('?review=1')
+  if(!Array.isArray(res.plans)||!Array.isArray(res.bills)||!Array.isArray(res.postedPeriods))throw Error('データ形式が不正です')
+  plans.value=res.plans;bills.value=res.bills;postedPeriods.value=res.postedPeriods;ready.value=true
+  return true
+ }catch(e){error.value=String(e.message||e);ready.value=false;return false}
  finally{busy.value=false}
+}
+async function reviewUnposted(){
+ if(busy.value)return
+ if(reviewOpen.value){reviewOpen.value=false;return}
+ if(await refresh())reviewOpen.value=true
 }
 function newPlan(){
  editing.value=false;form.value=emptyPlan();planEditor.value=true;billEditor.value=false
@@ -131,9 +145,8 @@ async function togglePlan(p){
  }catch(e){error.value=String(e.message||e)}
  finally{busy.value=false}
 }
-function openBill(p){
+function openBill(p,periodMonth=displayedPeriod(p)){
  selectedPlan.value=p
- const periodMonth=displayedPeriod(p)
  const existing=bills.value.find(x=>x.planId===p.id&&x.periodMonth===periodMonth)
  invoice.value=existing?{...existing,
   amountJpy:existing.amountJpy??'',
@@ -146,7 +159,6 @@ function openBill(p){
 watch(()=>invoice.value.periodMonth,month=>{
  if(!selectedPlan.value)return
  const x=bills.value.find(b=>b.planId===selectedPlan.value.id&&b.periodMonth===month)
- const selected=invoice.value
  invoice.value=x?{...x,amountJpy:x.amountJpy??'',
   expenseDate:x.expenseDate||'',paidDate:x.paidDate||'',
   serviceStart:x.serviceStart||'',serviceEnd:x.serviceEnd||''}:emptyBill(month)
@@ -199,9 +211,37 @@ watch(()=>props.refreshKey,()=>{if(props.inline)void refresh()})
   <p v-if="notice" role="status" class="hint">{{notice}}</p>
   <RecurringCostOverview title="変動金額" kind="variable" :count="plans.length"
     primary-label="最新回の入力済み額" :primary-value="yen(latestKnownAmount)"
-    secondary-label="確認待ちの請求" :secondary-value="pendingDraftCount+'件'"
+    secondary-label="未記帳の請求" :secondary-value="ready?unpostedReview.length+'件':'—'"
     note="入力済み額には未記帳の請求も含みます。"
     add-label="変動費を追加" @add="newPlan" />
+  <section class="variable-review-card" aria-label="変動費の記帳確認">
+   <div class="variable-review-heading">
+    <div><h3>未記帳の確認</h3><p>変動金額：過去分・今月の請求</p></div>
+    <button type="button" class="variable-review-toggle" :disabled="busy"
+     :aria-expanded="reviewOpen" aria-controls="variable-unposted-review" @click="reviewUnposted">
+     {{reviewOpen?'候補を閉じる':'未記帳分を確認'}}
+    </button>
+   </div>
+   <div v-if="reviewOpen&&ready" id="variable-unposted-review" class="variable-review-results">
+    <p class="hint" role="status">未記帳 {{unpostedReview.length}}件</p>
+    <p v-if="reviewClipped" class="hint">過去10年分まで（保存済みの下書きは全期間）</p>
+    <p v-if="!unpostedReview.length" class="variable-empty">未記帳の請求はありません。</p>
+    <div v-else class="variable-review-list">
+     <article v-for="item in unpostedReview" :key="item.key" class="variable-review-item"
+      :data-period-month="item.periodMonth" :data-plan-id="item.plan.id">
+      <div class="variable-review-details">
+       <strong>{{item.plan.name}}</strong>
+       <span>{{item.periodMonth}} · {{item.bill?.amountJpy?yen(item.bill.amountJpy):'金額未確定'}}</span>
+       <small>{{item.plan.paymentSource}}<template v-if="item.bill?.expenseDate"> · 記帳日 {{item.bill.expenseDate}}</template></small>
+      </div>
+      <span class="plan-state" :class="{'is-due':item.status==='ready'}">{{reviewStatusLabel[item.status]}}</span>
+      <button type="button" :disabled="busy"
+       :aria-label="item.plan.name+' '+item.periodMonth+' '+(item.bill?'請求を確認':'請求を入力')"
+       @click="openBill(item.plan,item.periodMonth)">{{item.bill?'請求を確認':'請求を入力'}}</button>
+     </article>
+    </div>
+   </div>
+  </section>
   <section class="variable-register-card" aria-label="登録済みの変動費">
    <div class="variable-list-heading"><h3>登録済みの変動費</h3><span>{{plans.length}}件</span></div>
   <p v-if="ready&&!plans.length&&!planEditor" class="variable-empty">まだ登録がありません。電気・ガス・水道などを追加できます。</p>
@@ -269,6 +309,7 @@ watch(()=>props.refreshKey,()=>{if(props.inline)void refresh()})
    <div class="recurring-date-pair"><label>利用期間開始 <input v-model="invoice.serviceStart" type="date"/></label>
     <label>利用期間終了 <input v-model="invoice.serviceEnd" type="date"/></label></div>
    <p v-if="chosenSaved?.status==='posted'" class="hint">記帳済み（明細 #{{chosenSaved.postedEntryId}}）</p>
+   <p v-else-if="billHasChanges" class="hint">変更内容を保存してから記帳してください。</p>
    <p v-else-if="chosenSaved?.status==='draft' && Number(chosenSaved.amountJpy)>0 && chosenSaved.expenseDate" class="hint">
     {{chosenSaved.expenseDate}}以降の19:30に自動記帳。先に手動記帳もできます。</p>
    <p v-else-if="chosenSaved?.sourceType==='document'" class="hint">文書助手の下書き。金額・記帳日を確認してください。</p>
@@ -287,6 +328,24 @@ watch(()=>props.refreshKey,()=>{if(props.inline)void refresh()})
 .body,.plans,.plan-detail{display:grid;gap:9px;min-width:0}
 .body{gap:12px}
 .variable-register-card{display:grid;gap:10px;min-width:0;padding:13px;border:1px solid var(--line);border-radius:16px;background:var(--card)}
+.variable-review-card{display:grid;gap:12px;min-width:0;padding:13px;border:1px solid var(--line);border-left:3px solid var(--blue-dark);border-radius:16px;background:var(--card)}
+.variable-review-heading{display:flex;justify-content:space-between;align-items:center;gap:10px;min-width:0}
+.variable-review-heading h3{margin:0;font-size:15px;font-weight:800}
+.variable-review-heading p{margin:4px 0 0;font-size:11px;line-height:1.5;color:var(--muted)}
+.variable-review-card button{min-height:44px;padding:8px 10px;border:1px solid var(--line);border-radius:10px;background:var(--tint);color:var(--blue-dark);font-size:12px;font-weight:750;cursor:pointer}
+.variable-review-card button:disabled{opacity:.45;cursor:default}
+.variable-review-card button:focus-visible{outline:2px solid var(--blue-dark);outline-offset:2px}
+.variable-review-toggle{flex:none}
+.variable-review-results,.variable-review-list{display:grid;gap:9px;min-width:0}
+.variable-review-results>.hint{margin:0}
+.variable-review-list{max-height:32rem;overflow-y:auto;overscroll-behavior:contain;padding:2px}
+.variable-review-item{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;align-items:start;padding:11px;border:1px solid var(--line);border-radius:12px;background:var(--card);min-width:0}
+.variable-review-details{display:grid;gap:5px;min-width:0;overflow-wrap:anywhere}
+.variable-review-details strong{font-size:14px;color:var(--ink)}
+.variable-review-details span{font-size:12px;font-weight:650;color:var(--ink)}
+.variable-review-details small{font-size:11px;line-height:1.5;color:var(--muted)}
+.variable-review-item>button{grid-column:1/-1;justify-self:stretch}
+@media(max-width:355px){.variable-review-heading{flex-wrap:wrap}.variable-review-toggle{width:100%}}
 .variable-list-heading{display:flex;justify-content:space-between;gap:8px;align-items:center}
 .variable-list-heading h3{margin:0;font-size:16px;font-weight:800}
 .variable-list-heading span{color:var(--muted);font-size:12px}

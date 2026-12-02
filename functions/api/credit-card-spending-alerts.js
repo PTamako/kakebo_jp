@@ -20,8 +20,8 @@ export function cardSpendingPeriod(day,month,startDay){
 export function validCreditCardAlertSettings(value){
  return value&&typeof value.enabled==='boolean'&&
   typeof value.lowerEnabled==='boolean'&&typeof value.upperEnabled==='boolean'&&
-  (!value.lowerEnabled||amountOK(value.lowerThresholdJpy))&&
-  (!value.upperEnabled||amountOK(value.upperThresholdJpy))&&
+  (!value.lowerEnabled||(amountOK(value.lowerThresholdJpy)&&value.lowerThresholdJpy>0))&&
+  (!value.upperEnabled||(amountOK(value.upperThresholdJpy)&&value.upperThresholdJpy>0))&&
   (value.lowerEnabled||value.upperEnabled?value.enabled===true:value.enabled===false)&&
   (!value.lowerEnabled||!value.upperEnabled||value.lowerThresholdJpy<value.upperThresholdJpy)&&
   validAnchor(value.cycleStartMonth,value.cycleStartDay)

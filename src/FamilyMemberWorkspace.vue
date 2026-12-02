@@ -21,6 +21,7 @@ import {ledgerPaymentLabel} from './ledger-payment-label.js'
 import {isOwnHouseholdEntry} from './shared-ledger-edit.js'
 import OriginalKakeiboPages from './OriginalKakeiboPages.vue'
 import {bestMerchantRule} from './merchant-rule-match.js'
+import {findLedgerDuplicateGroups,duplicateReviewMerchantLabel} from './duplicate-review.js'
 import MobileChoiceSheet from './MobileChoiceSheet.vue'
 import {makeFamilyStatsContext} from './family-stats-context.js'
 import {makeFamilyLedgerContext} from './family-ledger-context.js'
@@ -1206,17 +1207,11 @@ async function api(path,options={}){
  if(!res.ok||data.ok!==true)throw Error(data.code||'读取失败')
  return data
 }
-const memberDuplicateGroups=computed(()=>{
- const groups=new Map()
- for(const e of sharedEntries.value){
-  if(!e||!['expense','income'].includes(e.type)||e.pending_approval)continue
-  const date=String(e.date||''),merchant=String(e.merchant||'').trim().toLowerCase()
-  if(!date||!merchant||!Number.isSafeInteger(Number(e.amount)))continue
-  const key=[date,e.type,Number(e.amount),merchant].join('|')
-  const rows=groups.get(key)||[];rows.push(e);groups.set(key,rows)
- }
- return [...groups.values()].filter(g=>g.length>1).slice(0,15)
-})
+// Use the same advisory rules as the owner's review, scoped to the
+// already authorized household ledger. Never include unapproved drafts.
+const memberDuplicateGroups=computed(()=>findLedgerDuplicateGroups(
+ sharedEntries.value.filter(e=>e&&['expense','income'].includes(e.type)&&!e.pending_approval)
+).slice(0,15))
 const memberArchivedAccounts=computed(()=>myAccounts.value.filter(a=>
  a.is_archived&&a.origin==='member_created'))
 const memberSharedTrash=ref([]),memberPersonalDocumentSbiTrash=ref([]),memberTrashBusy=ref(false)
@@ -2169,7 +2164,7 @@ watch(()=>props.user.user_id,()=>{
    <template #member-duplicates>
      <p v-if="!memberDuplicateGroups.length" class="help">表示中の明細に重複候補はありません。</p>
      <div v-for="(group,i) in memberDuplicateGroups" :key="i" class="entry">
-       <strong>{{group[0].date}} · {{group[0].merchant}} · ¥{{Number(group[0].amount).toLocaleString('ja-JP')}} · {{group.length}}件</strong>
+       <strong>{{group[0].date}} · {{duplicateReviewMerchantLabel(group)}} · ¥{{Number(group[0].amount).toLocaleString('ja-JP')}} · {{group.length}}件</strong>
        <button type="button" @click="tab='list'">明細を見る</button>
      </div>
      

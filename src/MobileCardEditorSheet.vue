@@ -75,7 +75,7 @@ const alertValid=computed(()=>{
  return validCycle&&(x.lowerEnabled||x.upperEnabled)&&
   (!x.lowerEnabled||Number.isSafeInteger(x.lowerThresholdJpy)&&x.lowerThresholdJpy<=100000000)&&
   (!x.upperEnabled||Number.isSafeInteger(x.upperThresholdJpy)&&x.upperThresholdJpy<=100000000)&&
-  (!x.lowerEnabled||!x.upperEnabled||x.lowerThresholdJpy<x.upperThresholdJpy)&&
+  (!x.lowerEnabled||!x.upperEnabled||x.lowerThresholdJpy<x.upperThresholdJpy)
 })
 const alertDirty=computed(()=>{
  if(!isEdit.value||sourceType.value!=='standard'||statGroup.value!=='card')return false

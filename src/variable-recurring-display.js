@@ -23,13 +23,23 @@ function reviewStatus(bill,today){
  return bill.expenseDate<=today?'ready':'scheduled'
 }
 
-// Match the fixed-cost review window: the current month plus 119 prior months.
+// Review the 120 completed service months; current and future months belong to the registered plan.
 export function variableBillReviewStartMonth(today){
  if(!validDate(today))return null
- return monthAt(Math.max(2000*12,monthIndex(today.slice(0,7))-119))
+ return monthAt(Math.max(2000*12,monthIndex(today.slice(0,7))-120))
 }
 
-// Review all unposted service periods, including periods without a saved bill.
+// The registered plan defaults to the current cycle, or the next valid cycle
+// when the plan is not due this month. Existing drafts cannot override this.
+export function registeredVariableBillPeriod(plan,today){
+ if(!plan||!validMonth(plan.startMonth)||![1,2,3,6,12].includes(plan.intervalMonths)||!validDate(today))return null
+ const start=monthIndex(plan.startMonth),current=monthIndex(today.slice(0,7))
+ const index=start+Math.max(0,Math.ceil((current-start)/plan.intervalMonths))*plan.intervalMonths
+ const period=monthAt(index)
+ return validMonth(period)?period:null
+}
+
+// Review only past unposted service periods, including periods without a saved bill.
 // The caller supplies the Japan-local date, all drafts, and posted status within
 // the review window. Older saved drafts remain visible outside that window.
 // Missing amounts remain unknown: a reference budget must never become a charge.
@@ -47,7 +57,8 @@ export function buildVariableBillReview(plans,bills,today){
  const saved=new Map()
  for(const bill of bills){
   const plan=activePlans.get(bill?.planId)
-  if(!plan||!validMonth(bill.periodMonth)||!['draft','posted'].includes(bill.status))continue
+  if(!plan||!validMonth(bill.periodMonth)||monthIndex(bill.periodMonth)>=currentMonth||
+     !['draft','posted'].includes(bill.status))continue
   const distance=monthIndex(bill.periodMonth)-monthIndex(plan.startMonth)
   if(distance<0||distance%plan.intervalMonths!==0)continue
   const key=plan.id+':'+bill.periodMonth
@@ -64,11 +75,11 @@ export function buildVariableBillReview(plans,bills,today){
   const start=monthIndex(plan.startMonth)
   const first=start+Math.max(0,Math.ceil((reviewStart-start)/plan.intervalMonths))*plan.intervalMonths
   // Generate at most 120 service periods per plan, aligned to its original cycle.
-  for(let index=first;index<=currentMonth;index+=plan.intervalMonths)
+  for(let index=first;index<currentMonth;index+=plan.intervalMonths)
    addPeriod(plan,monthAt(index))
  }
- // A future service month can already have a bill with a real booking date.
- // Keep it visible without inventing future periods that have no saved bill.
+ // Preserve saved historical drafts even before the bounded generation window.
+ // Current and future drafts remain accessible from the registered plan editor.
  for(const bill of saved.values()){
   if(bill.status==='draft')addPeriod(activePlans.get(bill.planId),bill.periodMonth)
  }

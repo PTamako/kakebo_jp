@@ -3,7 +3,7 @@ import {computed,onMounted,ref,watch,nextTick} from 'vue'
 import RecurringFormSheet from './RecurringFormSheet.vue'
 import RecurringCostOverview from './RecurringCostOverview.vue'
 import AmountInput from './AmountInput.vue'
-import {selectPendingBill,buildVariableBillReview,variableBillReviewStartMonth} from './variable-recurring-display.js'
+import {registeredVariableBillPeriod,buildVariableBillReview,variableBillReviewStartMonth} from './variable-recurring-display.js'
 const props=defineProps({
  api:{type:Function,required:true},
  categories:{type:Array,default:()=>[]},
@@ -67,16 +67,7 @@ const billHasChanges=computed(()=>!!chosenSaved.value&&(
 const canConfirm=computed(()=>chosenPlan.value?.enabled&&!billHasChanges.value&&chosenSaved.value?.status==='draft'&&
  Number(chosenSaved.value.amountJpy)>0&&
  !!chosenSaved.value.expenseDate&&chosenSaved.value.expenseDate<=today())
-function latestPeriod(p){
- let period=p.startMonth
- if(period>thisMonth())return period
- const [y,m]=period.split('-').map(Number)
- const [yy,mm]=thisMonth().split('-').map(Number)
- const n=Math.floor(((yy-y)*12+mm-m)/p.intervalMonths)*p.intervalMonths
- const d=new Date(Date.UTC(y, m-1+n,1))
- return d.toISOString().slice(0,7)
-}
-const displayedPeriod=p=>selectPendingBill(p,bills.value)?.periodMonth||latestPeriod(p)
+const displayedPeriod=p=>registeredVariableBillPeriod(p,today())||p.startMonth
 const billFor=p=>bills.value.find(b=>b.planId===p.id&&b.periodMonth===displayedPeriod(p))
 const latestKnownAmount=computed(()=>plans.value.reduce((sum,p)=>sum+Number(billFor(p)?.amountJpy||0),0))
 const unpostedReview=computed(()=>buildVariableBillReview(plans.value,
@@ -210,13 +201,13 @@ watch(()=>props.refreshKey,()=>{if(props.inline)void refresh()})
   <p v-if="error" role="alert" class="error">{{error}}</p>
   <p v-if="notice" role="status" class="hint">{{notice}}</p>
   <RecurringCostOverview title="変動金額" kind="variable" :count="plans.length"
-    primary-label="最新回の入力済み額" :primary-value="yen(latestKnownAmount)"
-    secondary-label="未記帳の請求" :secondary-value="ready?unpostedReview.length+'件':'—'"
+    primary-label="当月・次回の入力済み額" :primary-value="yen(latestKnownAmount)"
+    secondary-label="過去の未記帳" :secondary-value="ready?unpostedReview.length+'件':'—'"
     note="入力済み額には未記帳の請求も含みます。"
     add-label="変動費を追加" @add="newPlan" />
   <section class="variable-review-card" aria-label="変動費の記帳確認">
    <div class="variable-review-heading">
-    <div><h3>未記帳の確認</h3><p>変動金額：過去分・今月の請求</p></div>
+    <div><h3>未記帳の確認</h3><p>前月以前の請求</p></div>
     <button type="button" class="variable-review-toggle" :disabled="busy"
      :aria-expanded="reviewOpen" aria-controls="variable-unposted-review" @click="reviewUnposted">
      {{reviewOpen?'候補を閉じる':'未記帳分を確認'}}
@@ -224,8 +215,8 @@ watch(()=>props.refreshKey,()=>{if(props.inline)void refresh()})
    </div>
    <div v-if="reviewOpen&&ready" id="variable-unposted-review" class="variable-review-results">
     <p class="hint" role="status">未記帳 {{unpostedReview.length}}件</p>
-    <p v-if="reviewClipped" class="hint">過去10年分まで（保存済みの下書きは全期間）</p>
-    <p v-if="!unpostedReview.length" class="variable-empty">未記帳の請求はありません。</p>
+    <p v-if="reviewClipped" class="hint">過去10年分まで（それ以前の保存済み下書きも表示）</p>
+    <p v-if="!unpostedReview.length" class="variable-empty">過去の未記帳の請求はありません。</p>
     <div v-else class="variable-review-list">
      <article v-for="item in unpostedReview" :key="item.key" class="variable-review-item"
       :data-period-month="item.periodMonth" :data-plan-id="item.plan.id">

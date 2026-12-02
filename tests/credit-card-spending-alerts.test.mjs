@@ -25,7 +25,10 @@ test('private projection checks active owner identity and returns live expense t
   return {bind(...args){this.args=args;return this},
    async first(){
     if(query.includes('homeflow_identity_links'))return {ok:1}
-    if(query.includes('SUM(amount)'))return {amount:125000}
+    if(query.includes('SUM(amount)')){
+     assert.deepEqual(this.args,['楽天カード','2026-10-11','2026-12-02'])
+     return {amount:125000}
+    }
     throw Error('unexpected first query')
    },
    async all(){return {results:[{payment_source:'楽天カード',enabled:1,lower_enabled:1,
@@ -71,4 +74,10 @@ test('card editor exposes per-card thresholds and a configurable annual cycle',(
   assert.ok(sheet.includes(text),text)
  assert.match(parent,/credit-card-spending-alerts\?name=/)
  assert.match(parent,/method:'POST',body:JSON\.stringify\(\{name:payload\.oldName\|\|name,settings:alertSettings\}\)/)
+})
+
+test('leap-day annual anchor clamps to February 28 in non-leap years',()=>{
+ assert.deepEqual(cardSpendingPeriod('2025-02-28',2,29),{start:'2025-02-28',end:'2026-02-27'})
+ assert.deepEqual(cardSpendingPeriod('2024-02-28',2,29),{start:'2023-02-28',end:'2024-02-28'})
+ assert.equal(cardSpendingPeriod('2025-02-29',2,29),null)
 })

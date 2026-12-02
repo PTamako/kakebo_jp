@@ -1,5 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import {readFileSync} from 'node:fs'
 import {cardSpendingPeriod,validCreditCardAlertSettings} from '../functions/api/credit-card-spending-alerts.js'
 
 test('annual cycle uses the configured start date and ends the day before next year',()=>{
@@ -61,4 +62,13 @@ test('settings writes require the verified original owner before touching D1',as
  }), 'POST',{verified:false})
  assert.equal(response.status,403)
  assert.equal(queries,0)
+})
+
+test('card editor exposes per-card thresholds and a configurable annual cycle',()=>{
+ const sheet=readFileSync(new URL('../src/MobileCardEditorSheet.vue',import.meta.url),'utf8')
+ const parent=readFileSync(new URL('../src/FinanceTools.vue',import.meta.url),'utf8')
+ for(const text of ['信用卡消费金额提醒','消费下限','消费上限','年度统计周期','cycleStartMonth','cycleStartDay'])
+  assert.ok(sheet.includes(text),text)
+ assert.match(parent,/credit-card-spending-alerts\?name=/)
+ assert.match(parent,/method:'POST',body:JSON\.stringify\(\{name:payload\.oldName\|\|name,settings:alertSettings\}\)/)
 })

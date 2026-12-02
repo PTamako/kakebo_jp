@@ -22,7 +22,7 @@ jobs:
         with:
           node-version: '22'
       - name: Read-only bridge security tests
-        run: node --test tests/homeflow-ledger.test.mjs scripts/homeflow-service-bridge.test.js
+        run: node --test tests/homeflow-ledger.test.mjs scripts/homeflow-service-bridge.test.js tests/credit-card-spending-alerts.test.mjs
       - name: Install the existing project dependencies
         run: npm ci
       - name: Bundle private bridge without deploying or creating a Preview Worker

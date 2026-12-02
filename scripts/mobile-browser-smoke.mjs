@@ -426,6 +426,18 @@ try{
 
     // Recurrence is a single bottom-sheet dropdown, with independently chosen
     // multiple weekdays/dates. Never expand all frequency options inline.
+    const fixedPanel=page.locator('#recurring-cost-panel-fixed')
+    const fixedReview=fixedPanel.locator('.recurring-common-review-area')
+    await fixedReview.getByRole('button',{name:'未記帳分を確認',exact:true}).waitFor()
+    const fixedCardOrder=await fixedPanel.evaluate(node=>{
+      const overview=node.querySelector('.recurring-overview')
+      const review=node.querySelector('.recurring-common-review-area')
+      const list=node.querySelector('.recurring-plans-panel')
+      return {overview:!!overview,reviewBeforeList:!!review&&!!list&&review.getBoundingClientRect().bottom<=list.getBoundingClientRect().top+1,
+        reviewInPanel:!!review&&review.parentElement===node,overviewBeforeReview:!!overview&&!!review&&overview.getBoundingClientRect().bottom<=review.getBoundingClientRect().top+1}
+    })
+    assert.ok(fixedCardOrder.overview&&fixedCardOrder.reviewBeforeList&&fixedCardOrder.reviewInPanel&&fixedCardOrder.overviewBeforeReview,
+      'Fixed review must be above registered plans and below the overview at '+width+'px: '+JSON.stringify(fixedCardOrder))
     await page.getByRole('button',{name:/固定費を追加/}).click()
     const fixedSheet=page.getByRole('dialog',{name:'固定費を追加'})
     await fixedSheet.waitFor()
@@ -550,7 +562,19 @@ try{
     const variableReview=page.locator('#variable-unposted-review')
     await variableReview.waitFor()
     const reviewRows=variableReview.locator('.variable-review-item')
-    assert.equal(await reviewRows.count(),4,'review must include missing, older, current and scheduled bills at '+width)
+    assert.equal(await reviewRows.count(),2,'review must include only missing and unposted historical bills at '+width)
+    assert.equal(await variableReview.locator('.variable-review-item[data-period-month="'+variableMonth(0)+'"]').count(),0,'current period belongs to the registered plan')
+    assert.equal(await variableReview.locator('.variable-review-item[data-period-month="'+variableMonth(1)+'"]').count(),0,'future period must not appear in historical review')
+    const registeredPlan=variableManager.locator('.variable-register-card .plan').filter({hasText:'オクトパスエナジー'})
+    assert.ok((await registeredPlan.locator('.plan-month').innerText()).includes(variableMonth(0)))
+    if(!await registeredPlan.evaluate(node=>node.open))await registeredPlan.locator('summary').click()
+    await registeredPlan.getByRole('button',{name:'請求を確認',exact:true}).click()
+    const currentSheet=page.getByRole('dialog',{name:/請求を確認/})
+    await currentSheet.waitFor()
+    assert.equal(await currentSheet.locator('input[type=month]').inputValue(),variableMonth(0))
+    assert.equal(await currentSheet.getByRole('textbox',{name:'実際の請求額（円）'}).inputValue(),'4,200')
+    await currentSheet.getByRole('button',{name:'フォームを閉じる',exact:true}).click()
+    await currentSheet.waitFor({state:'hidden'})
     assert.equal(await reviewRows.filter({hasText:variableMonth(-3)}).count(),0,
       'a posted service month must not appear as an omission')
     assert.ok(variableRequests.some(r=>r.method==='GET'&&r.path==='variable-recurring?review=1'),
@@ -600,7 +624,7 @@ try{
       'only explicit confirmation may record the saved historical invoice')
     assert.equal(variableWrites[1].body.periodMonth,variableMonth(-2))
     assert.equal(await missingRow.count(),0,'confirmed month must disappear from the unposted review')
-    assert.equal(await reviewRows.count(),3,'other unposted invoices must remain after confirmation')
+    assert.equal(await reviewRows.count(),1,'only the other historical unposted invoice must remain after confirmation')
     assert.deepEqual(ledgerWrites,[],'confirmation must use the guarded variable-bill API')
     await variableManager.getByRole('button',{name:/候補を閉じる/}).click()
     await variableReview.waitFor({state:'hidden'})

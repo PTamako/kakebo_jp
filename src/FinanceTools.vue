@@ -1785,22 +1785,6 @@ function onCardRemove(value){
   </article>
    </div>
   </RecurringFormSheet>
-  <OriginalFixedCostList default-open compact-header
-    :items="plans" :busy="recurringBusy" :yen="yen"
-    :category-label="categoryLabel" :next-label="p=>recurringPlanNextLabel(recurringStatusFor(p))"
-    :current-count="currentEligiblePlans.length" :monthly-total="recurringMonthlyTotal"
-    @edit="beginEditPlan" @toggle="togglePlanEnabled" @remove="p=>removePlan(p.id)" />
-
-
-  </section>
-  <section id="recurring-cost-panel-variable" class="recurring-cost-type-panel" role="tabpanel"
-    aria-labelledby="recurring-cost-tab-variable"
-    v-show="managementTab === 'plans' && recurringCostTab === 'variable'">
-    <VariableRecurringCosts v-if="variableCostTabVisited" inline
-      :active="managementTab === 'plans' && recurringCostTab === 'variable'"
-      :refresh-key="variableRecurringRefreshKey" :api="props.api" :categories="orderedCategories" :payment-sources="orderedPayments"
-      :category-label="categoryLabel" />
-  </section>
   <section v-show="managementTab === 'plans' && recurringCostTab === 'fixed'" class="recurring-common-review-area" aria-label="固定費の記帳確認">
   <article class="finance-panel recurring-review-panel" :class="{ 'is-expanded': recurringCostTab === 'fixed' && recurringListOpen }" aria-label="固定費の記帳確認">
       <div class="recurring-review-heading">
@@ -1860,6 +1844,22 @@ function onCardRemove(value){
         <p v-if="!recurringPreview.length" class="recurring-review-empty">未記帳分・明日の記帳予定はありません。</p>
       </div>
   </article>
+  </section>
+  <OriginalFixedCostList default-open compact-header
+    :items="plans" :busy="recurringBusy" :yen="yen"
+    :category-label="categoryLabel" :next-label="p=>recurringPlanNextLabel(recurringStatusFor(p))"
+    :current-count="currentEligiblePlans.length" :monthly-total="recurringMonthlyTotal"
+    @edit="beginEditPlan" @toggle="togglePlanEnabled" @remove="p=>removePlan(p.id)" />
+
+
+  </section>
+  <section id="recurring-cost-panel-variable" class="recurring-cost-type-panel" role="tabpanel"
+    aria-labelledby="recurring-cost-tab-variable"
+    v-show="managementTab === 'plans' && recurringCostTab === 'variable'">
+    <VariableRecurringCosts v-if="variableCostTabVisited" inline
+      :active="managementTab === 'plans' && recurringCostTab === 'variable'"
+      :refresh-key="variableRecurringRefreshKey" :api="props.api" :categories="orderedCategories" :payment-sources="orderedPayments"
+      :category-label="categoryLabel" />
   </section>
   <article v-show="managementTab === 'cards'" class="finance-panel card-billing-panel">
     <h2>カード別利用額</h2>

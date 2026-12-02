@@ -6,6 +6,14 @@ on:
       - 'tests/homeflow-ledger.test.mjs'
       - 'workers/homeflow-service-bridge.js'
       - 'functions/api/credit-card-spending-alerts.js'
+      - 'functions/api/prepaid-alert-settings.js'
+      - 'functions/api/prepaid-alert-balances.js'
+      - 'functions/api/schema-metadata.js'
+      - 'functions/api/prepaid-assets.js'
+      - 'functions/api/family-finance/**'
+      - 'functions/api/internal/**'
+      - 'tests/prepaid-alert-projection.test.mjs'
+      - 'tests/schema-metadata.test.mjs'
       - 'src/credit-card-alert-settings.js'
       - 'migrations/0113_credit_card_spending_alerts.sql'
       - 'tests/credit-card-spending-alerts.test.mjs'
@@ -23,7 +31,7 @@ jobs:
         with:
           node-version-file: .node-version
       - name: Read-only bridge security tests
-        run: node --test tests/homeflow-ledger.test.mjs scripts/homeflow-service-bridge.test.js tests/credit-card-spending-alerts.test.mjs
+        run: node --test tests/homeflow-ledger.test.mjs scripts/homeflow-service-bridge.test.js tests/credit-card-spending-alerts.test.mjs tests/prepaid-alert-projection.test.mjs tests/schema-metadata.test.mjs
       - name: Install the existing project dependencies
         run: npm ci
       - name: Build the Kakeibo UI without running unrelated full-suite tests

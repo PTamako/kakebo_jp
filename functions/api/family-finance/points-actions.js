@@ -1,3 +1,4 @@
+import {hasTable} from '../schema-metadata.js'
 // Draft: source-side independent point intent. NEVER writes legacy entries.
 // Only the atomically self-contained actions are enabled in this increment.
 // Prepaid/card/exchange/SBI counterparts are verified by same-D1 immutable triggers.
@@ -144,8 +145,7 @@ async function reversibleOriginal(db,user,x){
    "AND origin='member_created' AND opening_balance=0 AND is_archived=0 AND version=?")
    .bind(old.target_account_id,user.household_id,user.user_id,old.prepaid_version).first();
   if(!target)return false;
-  const corrections=!!await db.prepare("SELECT 1 FROM sqlite_master "+
-   "WHERE type='table' AND name='family_approved_account_effects' LIMIT 1").bind().first()
+  const corrections=await hasTable(db,'family_approved_account_effects')
   const effect=corrections?
    "+COALESCE((SELECT SUM(delta_jpy) FROM family_approved_account_effects WHERE account_id=? AND account_kind='prepaid'),0)":""
   const balance=await db.prepare('SELECT COALESCE((SELECT SUM(delta_jpy) FROM family_prepaid_balance_journal '+

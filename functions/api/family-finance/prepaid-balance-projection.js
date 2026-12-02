@@ -1,14 +1,13 @@
+import {existingTables} from '../schema-metadata.js'
 // New stable-account prepaid balances ONLY. Never map legacy payment-source
 // names to these account IDs, never infer any pre-existing Suica balance.
 // Result is household-shared (no current-viewer filter) but labels real owners.
 export async function memberPrepaidBalances(db,household){
  if(typeof household!=='string'||!household)return null;
- const hasCorrections=!!await db.prepare("SELECT 1 FROM sqlite_master "+
-  "WHERE type='table' AND name='family_approved_account_effects' LIMIT 1").bind().first();
- const hasOwnerCorrections=!!await db.prepare("SELECT 1 FROM sqlite_master "+
-  "WHERE type='table' AND name='family_owner_account_effects' LIMIT 1").bind().first();
- const hasTopupCorrections=!!await db.prepare("SELECT 1 FROM sqlite_master "+
-  "WHERE type='table' AND name='family_member_prepaid_topup_corrections' LIMIT 1").bind().first();
+ const schema=await existingTables(db,['family_approved_account_effects','family_owner_account_effects','family_member_prepaid_topup_corrections']);
+ const hasCorrections=schema.has('family_approved_account_effects');
+ const hasOwnerCorrections=schema.has('family_owner_account_effects');
+ const hasTopupCorrections=schema.has('family_member_prepaid_topup_corrections');
  const topupCorrectionAmount=hasTopupCorrections?
   '+COALESCE((SELECT SUM((CASE WHEN k.after_account_id=a.account_id THEN k.after_amount_jpy ELSE 0 END) '+
   '-(CASE WHEN k.before_account_id=a.account_id THEN k.before_amount_jpy ELSE 0 END)) '+

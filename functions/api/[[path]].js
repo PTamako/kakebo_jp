@@ -1,20 +1,20 @@
+import {existingTables,hasTable} from './schema-metadata.js'
 // Legacy test/backup schemas may predate per-member accounts. Treat those
 // rows as old cash/card sources without making the entire statistics view fail.
 async function accountStatsJoin(db){
- const found=await db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='family_financial_accounts'").first();
+ const found=await hasTable(db,'family_financial_accounts');
  return found?"LEFT JOIN family_financial_accounts fa ON fa.account_id=e.family_account_id":
   "LEFT JOIN (SELECT NULL AS account_kind,NULL AS stat_group) fa ON 1=0";
 }
 // Card lifecycle operations also own references from variable bill plans.
 // Older restored databases may not yet contain the additive 0109 tables.
-const hasVariableRecurringPlans=async db=>!!await db.prepare(
- "SELECT 1 FROM sqlite_master WHERE type='table' AND name='variable_recurring_plans'"
-).first()
+const hasVariableRecurringPlans=db=>hasTable(db,'variable_recurring_plans')
 import { isAppliedSbiTransfer, applyDueSbiTransfers } from './investment-transfer.js'
 import { handlePrepaid, validPrepaidTarget, prepaidSchemaReady } from './prepaid-assets.js'
 import { handlePortfolio } from './investment-portfolio.js'
 import { inferredSbiEntryKind } from '../../src/sbi-investment-kind.js'
-import { recognizeWithGemma } from './gemma-ocr.js'
+import { recognizeWithGemma, gemmaFailure, GEMMA_MODEL } from './gemma-ocr.js'
+import { readAiOcrFormData, OcrBoundaryError } from './ai-ocr-request.js'
 import { resolveRecurringApproval } from './recurring-approval.js'
 import { nextAutomaticStartMonth, recurringRequestId, recurringIsPerDate, recurringOccurrencePeriod, recurringDatesForPlanInMonth, recurringMonthDays, recurringWeekdays, recurringIntervalMonths, scheduledRecurringOnDate } from '../../src/recurring-posting.js'
 import { recurringManualSlot } from './recurring-collision.js'
@@ -78,14 +78,10 @@ const pointChargeId = (requestId, entryId) =>
 const isPointCharge = e => typeof e?.client_request_id === 'string' && e.client_request_id.startsWith('point_charge_')
 // These guards must work during the safe staged rollout, including historical
 // databases that have not installed the new 0023/0027/0028 migrations yet.
-const legacyIdentityTables = async db => {
-  const {results=[]}=await db.prepare(
-    "SELECT name FROM sqlite_master WHERE type='table' AND name IN "+
-    "('family_financial_accounts','family_finance_legacy_entry_links',"+
-    "'family_finance_legacy_transfer_links')"
-  ).all()
-  return new Set(results.map(row=>row.name))
-}
+const legacyIdentityTables = db => existingTables(db,[
+  'family_financial_accounts','family_finance_legacy_entry_links',
+  'family_finance_legacy_transfer_links'
+])
 const isClaimedLegacySource = async (db,name) => {
   if(!name||(await legacyIdentityTables(db)).has('family_financial_accounts')===false)
     return false
@@ -315,28 +311,28 @@ export async function onRequest({ request, env, params }) {
   }
   if (a === 'ai-ocr' && m === 'POST') {
     if (!env.AI) return json({ error: 'AI接続が未設定です。Cloudflare PagesのAIバインディングを確認してください' }, 503)
-    const size = Number(request.headers.get('content-length') || 0)
-    if (size > 5 * 1024 * 1024) return json({ error: '画像サイズが大きすぎます' }, 413)
     let body
-    try { body = await request.formData() } catch { return json({ error: '画像を読み込めませんでした' }, 400) }
+    try { body = await readAiOcrFormData(request) }
+    catch (error) { return error instanceof OcrBoundaryError
+      ? json({ error: error.message, code: error.code }, error.status)
+      : json({ error: '画像を読み込めませんでした', code: 'input' }, 400) }
     const file = body.get('image')
     const mode = ['receipt','statement','portfolio','portfolio-detail'].includes(body.get('mode')) ? body.get('mode') : 'statement'
-    if (!file || typeof file.arrayBuffer !== 'function' || !['image/jpeg', 'image/png', 'image/webp'].includes(file.type) || file.size > 4 * 1024 * 1024)
+    if (!file || typeof file.arrayBuffer !== 'function' || !['image/jpeg', 'image/png', 'image/webp'].includes(file.type) || file.size < 1 || file.size > 4 * 1024 * 1024)
       return json({ error: 'JPEG・PNG・WebP画像（4MB以下）を選択してください' }, 400)
     // Reserve a daily attempt before invoking Cloudflare AI; if quota D1 fails, use local OCR.
     try {
       const quota=await reserveAiAttempt(db,env)
       if(!quota.allowed)return json({error:'本日のAI画像認識の上限に達しました。端末内OCRをご利用ください',code:'daily_limit'},429)
     }catch {return json({error:'AI使用枠を確認できないため、端末内OCRをご利用ください',code:'quota_unavailable'},503)}
+    const requestId = crypto.randomUUID(), started = Date.now()
     try {
       const text = await recognizeWithGemma(env.AI, await file.arrayBuffer(), file.type, mode)
-      return json({ text, engine: 'gemma4' })
+      return json({ text, engine: 'gemma4', request_id: requestId, duration_ms: Date.now() - started })
     } catch (error) {
-      const detail = String(error?.message || '')
-      const category = /429|3040|capacity|rate.limit/i.test(detail) ? 'capacity' : /quota|credit|limit.exceeded/i.test(detail) ? 'quota' : /401|403|unauthoriz|permission/i.test(detail) ? 'permission' : /timeout|timed.out|deadline/i.test(detail) ? 'timeout' : /image|format|invalid|schema|input|400/i.test(detail) ? 'input' : /文字を読み取れません|empty|response/i.test(detail) ? 'empty_response' : 'unknown'
-      console.error('Gemma OCR failed', { category, name: error?.name || 'Error', message: detail.slice(0, 400) })
-      const messages = { capacity: 'AIが混雑しています。時間をおいて再試行してください', quota: 'AIの利用枠を確認してください', permission: 'AIの利用権限を確認してください', timeout: 'AIの応答がタイムアウトしました', input: 'AIが画像入力を受け付けませんでした', empty_response: 'AIの応答から文字を取得できませんでした', unknown: 'AI画像認識に失敗しました' }
-      return json({ error: messages[category], code: category }, 502)
+      const failure = gemmaFailure(error)
+      console.error('Gemma OCR failed', { category: failure.code, model: GEMMA_MODEL, request_id: requestId, duration_ms: Date.now() - started, automatic_retries: 0 })
+      return json({ ...failure, request_id: requestId }, failure.code === 'timeout' ? 504 : 502)
     }
   }
   const month = url.searchParams.get('month') || ''
@@ -659,10 +655,10 @@ export async function onRequest({ request, env, params }) {
       if(Number(size.total)>10000)return json({error:'大容量のバックアップは段階的に作成してください',code:'snapshot_too_large'},413)
       // Legacy D1 continues to support v3 backups until the explicit
       // additive portfolio migration has been applied. Never auto-create tables.
-      const schema=await db.prepare("SELECT COUNT(*) AS n FROM sqlite_master WHERE type='table' AND name IN ('investment_plans','investment_plan_history','investment_holdings','fund_prices','sbi_transfer_links')").first()
-      const portfolioReady=Number(schema?.n)===5
-      const archiveSchema=await db.prepare("SELECT 1 AS ready FROM sqlite_master WHERE type='table' AND name='trash_items'").first()
-      const recurringArchiveReady=!!archiveSchema?.ready
+      const portfolioTables=['investment_plans','investment_plan_history','investment_holdings','fund_prices','sbi_transfer_links']
+      const schema=await existingTables(db,[...portfolioTables,'trash_items'])
+      const portfolioReady=portfolioTables.every(name=>schema.has(name))
+      const recurringArchiveReady=schema.has('trash_items')
       const statements=[
         'SELECT * FROM entries WHERE '+portableEntries+' ORDER BY id',
         recurringArchiveReady

@@ -1,3 +1,4 @@
+import {existingTables,hasTable} from '../schema-metadata.js'
 // P0-4: member-created prepaid account actions.
 // Bank→prepaid topup is a TRANSFER, prepaid spending is an EXPENSE.
 // No legacy prepaid balances are implicitly imported/claimed.
@@ -69,12 +70,11 @@ async function checkAccounts(db,user,x){
   (x.action==='spend'||rows.some(r=>r.account_id===x.bank_account_id&&r.account_kind==='bank'&&r.version===x.bank_version));
 }
 async function balance(db,prepaidId){
- const corrections=!!await db.prepare("SELECT 1 FROM sqlite_master "+
-  "WHERE type='table' AND name='family_approved_account_effects' LIMIT 1").bind().first()
+ const tables=await existingTables(db,['family_approved_account_effects','family_member_prepaid_topup_corrections'])
+ const corrections=tables.has('family_approved_account_effects')
  const effect=corrections?
   "+COALESCE((SELECT SUM(delta_jpy) FROM family_approved_account_effects WHERE account_id=? AND account_kind='prepaid'),0)":""
- const hasTopupCorrections=!!await db.prepare("SELECT 1 FROM sqlite_master "+
-  "WHERE type='table' AND name='family_member_prepaid_topup_corrections' LIMIT 1").bind().first()
+ const hasTopupCorrections=tables.has('family_member_prepaid_topup_corrections')
  const topupDelta=hasTopupCorrections?
   "+COALESCE((SELECT SUM((CASE WHEN after_account_id=? THEN after_amount_jpy ELSE 0 END)-"+
     "(CASE WHEN before_account_id=? THEN before_amount_jpy ELSE 0 END)) "+
@@ -202,8 +202,7 @@ export async function familyPrepaidActions(req,env,url,user,parts){
  if(!enabled(env))return fail('PREPAID_ACTIONS_DISABLED',503);
  if(user.role!=='member')return fail('ONLY_MEMBER_CAN_PROPOSE',403);
  if(req.method==='GET'&&parts.length===2&&parts[1]==='balances'){
-  const corrections=!!await env.DB.prepare("SELECT 1 FROM sqlite_master "+
-   "WHERE type='table' AND name='family_approved_account_effects' LIMIT 1").bind().first()
+  const corrections=await hasTable(env.DB,'family_approved_account_effects')
   const effect=corrections?
    "+COALESCE((SELECT SUM(delta_jpy) FROM family_approved_account_effects c "+
    "WHERE c.account_id=a.account_id AND c.account_kind='prepaid'),0)":""

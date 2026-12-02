@@ -21,6 +21,7 @@ import { validateLedgerTextFields } from './ledger-input-validation.js'
 import { getCardBillSnapshots } from './card-bill-snapshots.js'
 import { handleR2Receipts } from './r2-receipts.js'
 import {verifyLegacyOwner} from './legacy-owner-guard.js'
+import {handleCreditCardAlertSettings} from './credit-card-spending-alerts.js'
 import {handleVariableRecurring} from './variable-recurring.js'
 import {ledgerRecorderColumns,ledgerRecorderJoins} from './ledger-recorder.js'
 const readLedgerWithOptionalRecorder=async(db,joinedSql,legacySql,args)=>{
@@ -720,6 +721,8 @@ export async function onRequest({ request, env, params }) {
     if (a === 'payment-sources' || a === 'merchant-payment-rules') {
       // Use the already migrated merchant_rules table; never re-import old mappings.
     }
+    if (a === 'credit-card-spending-alerts' && !b)
+      return handleCreditCardAlertSettings(db,request,m,ownerProof)
     if (a === 'prepaid-assets') return handlePrepaid({db,request,method:m,sub:b,ownerProof})
     if (a === 'payment-sources' && !b && m === 'GET') {
       // Closing days are authoritative on payment_sources.closing_day.

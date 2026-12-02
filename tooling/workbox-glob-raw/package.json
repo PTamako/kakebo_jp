@@ -1,0 +1,22 @@
+{
+  "name": "@kakeibo/workbox-glob-raw",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "main": "./index.cjs",
+  "types": "./index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./index.d.ts",
+      "import": "./index.js",
+      "require": "./index.cjs"
+    },
+    "./package.json": "./package.json"
+  },
+  "engines": {
+    "node": ">=22.12.0"
+  },
+  "dependencies": {
+    "glob-upstream": "npm:glob@14.0.7"
+  }
+}

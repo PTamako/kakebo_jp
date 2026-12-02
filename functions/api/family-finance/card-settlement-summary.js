@@ -1,3 +1,4 @@
+import {existingTables} from '../schema-metadata.js'
 // Household-shared, account-ID-scoped CARD liability projection.
 // Purchases are the only expenses. Approved bank settlement allocations
 // reduce the payable; transfer entries are never counted as spending.
@@ -7,10 +8,9 @@ export async function memberCardLiabilities(db,household,settlementEnabled,{acco
  if(accountOwnerUserId!==null&&(typeof accountOwnerUserId!=='string'||!accountOwnerUserId))return null;
  // Keep immutable original charges, then apply ONLY owner-approved,
  // signed adjustment effects. No direct mutation of the purchase evidence.
- const hasCorrections=!!await db.prepare("SELECT 1 FROM sqlite_master "+
-  "WHERE type='table' AND name='family_approved_account_effects' LIMIT 1").bind().first();
- const hasOwnerCorrections=!!await db.prepare("SELECT 1 FROM sqlite_master "+
-  "WHERE type='table' AND name='family_owner_account_effects' LIMIT 1").bind().first();
+ const schema=await existingTables(db,['family_approved_account_effects','family_owner_account_effects']);
+ const hasCorrections=schema.has('family_approved_account_effects');
+ const hasOwnerCorrections=schema.has('family_owner_account_effects');
  const ownerUnion=hasOwnerCorrections?
    " UNION ALL SELECT o.account_id,o.bill_month,o.delta_jpy,o.purchase_count_delta "+
    "FROM family_owner_account_effects o WHERE o.household_id=? AND o.account_kind='credit_card'":'';

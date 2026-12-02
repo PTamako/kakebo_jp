@@ -22,7 +22,7 @@ test('both statistical endpoints use the account ownership classification with l
   assert.equal((s.match(/await accountStatsJoin\(db\)/g)||[]).length,2)
   assert.match(s,/fa\.account_kind IN \('credit_card','prepaid'\)/)
   assert.match(s,/fa\.account_kind='points'/)
-  assert.match(s,/sqlite_master/)
+  assert.match(s,/await hasTable\(db,'family_financial_accounts'\)/)
  }
  const entryApi=readFileSync(new URL('../functions/api/family-finance/[[path]].js',import.meta.url),'utf8')
  assert.match(entryApi,/payment_method_group=paymentMethodForEntry\(r\)/)

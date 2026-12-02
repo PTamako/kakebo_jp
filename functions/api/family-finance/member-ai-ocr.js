@@ -1,6 +1,7 @@
 // The same OCR engine and daily quota as the original owner input page,
 // authenticated by the member's verified HomeFlow session at the parent router.
-import {recognizeWithGemma} from '../gemma-ocr.js'
+import {recognizeWithGemma,gemmaFailure,GEMMA_MODEL} from '../gemma-ocr.js'
+import {readAiOcrFormData,OcrBoundaryError} from '../ai-ocr-request.js'
 import {aiQuotaState,reserveAiAttempt} from '../ai-quota.js'
 const reply=(data,status=200)=>Response.json(data,{status,headers:{'cache-control':'no-store'}})
 export async function familyMemberAiOcr(request,env,url,user,parts){
@@ -14,10 +15,11 @@ export async function familyMemberAiOcr(request,env,url,user,parts){
  if(request.headers.get('origin')!==url.origin)
   return reply({ok:false,error:'リクエスト元を確認してください'},403)
  if(!env.AI)return reply({ok:false,error:'AI接続が未設定です'},503)
- const size=Number(request.headers.get('content-length')||0)
- if(size>5*1024*1024)return reply({ok:false,error:'画像サイズが大きすぎます'},413)
  let body
- try{body=await request.formData()}catch{return reply({ok:false,error:'画像を読み込めませんでした'},400)}
+ try{body=await readAiOcrFormData(request)}
+ catch(e){return e instanceof OcrBoundaryError
+  ? reply({ok:false,error:e.message,code:e.code},e.status)
+  : reply({ok:false,error:'画像を読み込めませんでした',code:'input'},400)}
  const f=body.get('image'),rawMode=body.get('mode')
  const mode=['receipt','statement'].includes(rawMode)?rawMode:'statement'
  if(!f||typeof f.arrayBuffer!=='function'||
@@ -28,11 +30,13 @@ export async function familyMemberAiOcr(request,env,url,user,parts){
   const quota=await reserveAiAttempt(env.DB,env)
   if(!quota.allowed)return reply({ok:false,error:'本日のAI画像認識の上限に達しました',code:'daily_limit'},429)
  }catch{return reply({ok:false,error:'AI使用枠を確認できません'},503)}
+ const requestId=crypto.randomUUID(),started=Date.now()
  try{
   const text=await recognizeWithGemma(env.AI,await f.arrayBuffer(),f.type,mode)
-  return reply({ok:true,text,engine:'gemma4'})
+  return reply({ok:true,text,engine:'gemma4',request_id:requestId,duration_ms:Date.now()-started})
  }catch(e){
-  console.error('Member AI OCR failed',{name:String(e?.name||''),message:String(e?.message||'').slice(0,100)})
-  return reply({ok:false,error:'AI画像認識に失敗しました。端末内OCRをご利用ください'},502)
+  const failure=gemmaFailure(e)
+  console.error('Member AI OCR failed',{category:failure.code,model:GEMMA_MODEL,request_id:requestId,duration_ms:Date.now()-started,automatic_retries:0})
+  return reply({ok:false,...failure,request_id:requestId},failure.code==='timeout'?504:502)
  }
 }

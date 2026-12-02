@@ -1,3 +1,4 @@
+import {hasTable} from '../../schema-metadata.js'
 import {futurePaidRegistrationCommands} from '../future-paid-registration.js';
 // P0-4: independent prepaid topup/spend target (not cash or card purchase executor).
 // One D1 batch: entry + immutable applied journal + nonnegative balance + audit.
@@ -119,8 +120,7 @@ async function proof(env,b,p){
  }catch{return null}
 }
 async function currentBalance(db,id){
- const corrections=!!await db.prepare("SELECT 1 FROM sqlite_master "+
-  "WHERE type='table' AND name='family_approved_account_effects' LIMIT 1").bind().first()
+ const corrections=await hasTable(db,'family_approved_account_effects')
  const effect=corrections?
   "+COALESCE((SELECT SUM(delta_jpy) FROM family_approved_account_effects WHERE account_id=? AND account_kind='prepaid'),0)":""
  const r=await db.prepare('SELECT (COALESCE((SELECT SUM(delta_jpy) FROM family_prepaid_balance_journal WHERE prepaid_account_id=?),0) '+effect+

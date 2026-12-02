@@ -1,3 +1,4 @@
+import {hasTable} from '../schema-metadata.js'
 // Full original statistical data model reused by the HomeFlow household UI.
 // All queries aggregate authorized household ledger entries; no personal card
 // names, account identifiers or individual portfolio balances are returned.
@@ -16,7 +17,7 @@ const entryDateBounds=period=>{
 // Legacy test/backup schemas may predate per-member accounts. Treat those
 // rows as old cash/card sources without making the entire statistics view fail.
 async function accountStatsJoin(db){
- const found=await db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='family_financial_accounts'").first();
+ const found=await hasTable(db,'family_financial_accounts');
  return found?"LEFT JOIN family_financial_accounts fa ON fa.account_id=e.family_account_id":
   "LEFT JOIN (SELECT NULL AS account_kind,NULL AS stat_group) fa ON 1=0";
 }

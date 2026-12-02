@@ -1,7 +1,6 @@
 // Owner-only per-prepaid-card notification preferences and private service projection.
 // Nothing here posts a transaction or discloses another member's wallet.
-import {handlePrepaid} from './prepaid-assets.js'
-import {familyPrepaidReport} from './family-finance/prepaid-report.js'
+import {legacyPrepaidAlertBalances,memberPrepaidAlertBalances} from './prepaid-alert-balances.js'
 
 const json=(value,status=200)=>Response.json(value,{status,headers:{'cache-control':'no-store'}})
 export const validAlertAmount=value=>Number.isSafeInteger(value)&&value>=0&&value<=100000000
@@ -71,44 +70,30 @@ export async function privatePrepaidAlertSnapshot(env,{householdId,ownerUserId})
  if(settings.length>100)return json({error:'alert_limit'},409)
  if(!settings.length)return json({ok:true,householdId,ownerUserId,items:[]})
  const result=new Map()
- if(settings.some(s=>s.account_scope==='legacy')){
-  const req=new Request('https://kakeibo.internal/api/prepaid-assets')
-  const res=await handlePrepaid({db,request:req,method:'GET',sub:null})
-  if(!res.ok)return json({error:'legacy_balance_unavailable'},503)
-  const data=await res.json()
-  for(const card of data.cards||[]){
-   if(!card.is_archived&&Number.isSafeInteger(card.balance))
-     result.set('legacy:'+card.name,{name:card.name,balance:card.balance})
-  }
+ const eligible=settings.filter(row=>['legacy','member'].includes(row.account_scope)&&
+   validAlertBounds(row.alert_mode,row.threshold_jpy,row.upper_threshold_jpy)&&
+   Number.isSafeInteger(row.version))
+ const legacyKeys=eligible.filter(s=>s.account_scope==='legacy').map(s=>s.resource_key)
+ const memberKeys=eligible.filter(s=>s.account_scope==='member').map(s=>s.resource_key)
+ if(legacyKeys.length){
+  try{
+   const cards=await legacyPrepaidAlertBalances(db,{keys:legacyKeys,householdId,ownerUserId})
+   for(const card of cards)if(Number.isSafeInteger(card.balance))
+    result.set('legacy:'+card.name,{name:card.name,balance:card.balance})
+  }catch{return json({error:'legacy_balance_unavailable'},503)}
  }
- if(settings.some(s=>s.account_scope==='member')){
-  const res=await familyPrepaidReport(env,{household_id:householdId,user_id:ownerUserId})
-  if(!res.ok)return json({error:'personal_balance_unavailable'},503)
-  const data=await res.json()
-  for(const card of data.cards||[]){
-   if(!card.is_archived&&Number.isSafeInteger(card.balance))
-     result.set('member:'+card.account_id,{name:card.name,balance:card.balance})
-  }
+ if(memberKeys.length){
+  try{
+   const cards=await memberPrepaidAlertBalances(db,{keys:memberKeys,householdId,ownerUserId})
+   for(const card of cards)result.set('member:'+card.account_id,{name:card.name,balance:card.balance})
+  }catch{return json({error:'personal_balance_unavailable'},503)}
  }
  const items=[]
- for(const row of settings){
-  if(!['legacy','member'].includes(row.account_scope)||
-    !validAlertBounds(row.alert_mode,row.threshold_jpy,row.upper_threshold_jpy)||
-    !Number.isSafeInteger(row.version))continue
-  // Revalidate the immutable recorded owner: a shared card is never the grantee's card.
-  const allowed=row.account_scope==='legacy'
-   ?await db.prepare(`SELECT 1 FROM family_legacy_owner_claims c
-      JOIN payment_sources p ON p.name=c.record_key
-      WHERE c.record_scope='payment_source' AND c.record_key=?1
-        AND c.household_id=?2 AND c.owner_user_id=?3
-        AND p.source_type='prepaid' AND p.is_archived=0`)
-        .bind(row.resource_key,householdId,ownerUserId).first()
-   :await db.prepare(`SELECT 1 FROM family_financial_accounts
-      WHERE account_id=?1 AND household_id=?2 AND owner_user_id=?3
-        AND account_kind='prepaid' AND origin='member_created' AND is_archived=0`)
-        .bind(row.resource_key,householdId,ownerUserId).first()
+ for(const row of eligible){
+  // The projection joins the immutable owner record in the same SELECT as
+  // the balance; another household's or an archived card never enters the map.
   const card=result.get(row.account_scope+':'+row.resource_key)
-  if(!allowed||!card)continue
+  if(!card)continue
   items.push({scope:row.account_scope,key:row.resource_key,name:card.name,
     balance:card.balance,thresholdJpy:row.threshold_jpy,
     mode:row.alert_mode,upperThresholdJpy:row.upper_threshold_jpy,version:row.version})

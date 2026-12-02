@@ -1,17 +1,99 @@
 // No receipt images or extracted payment data are persisted on the server.
+import { OcrBoundaryError, readBoundedOcrBytes, withOcrDeadline } from './ai-ocr-request.js'
 export const GEMMA_MODEL = '@cf/google/gemma-4-26b-a4b-it'
+export const GEMMA_TIMEOUT_MS = 100000
+export const GEMMA_MAX_RESPONSE_BYTES = 64 * 1024
+const BASE64_ALPHABET = new TextEncoder().encode('ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/')
+
+export function gemmaImageBase64(bytes) {
+  const input = new Uint8Array(bytes)
+  if (typeof input.toBase64 === 'function') return input.toBase64()
+  // Write ASCII bytes directly. Avoid millions of JS strings, spread argument
+  // arrays, and intermediate binary strings for a single photo.
+  const encoded = new Uint8Array(Math.ceil(input.length / 3) * 4)
+  let i = 0, out = 0
+  for (; i + 2 < input.length; i += 3) {
+    const bits = (input[i] << 16) | (input[i + 1] << 8) | input[i + 2]
+    encoded[out++] = BASE64_ALPHABET[bits >>> 18]
+    encoded[out++] = BASE64_ALPHABET[(bits >>> 12) & 63]
+    encoded[out++] = BASE64_ALPHABET[(bits >>> 6) & 63]
+    encoded[out++] = BASE64_ALPHABET[bits & 63]
+  }
+  if (i < input.length) {
+    const hasSecond = i + 1 < input.length
+    const bits = (input[i] << 16) | (hasSecond ? input[i + 1] << 8 : 0)
+    encoded[out++] = BASE64_ALPHABET[bits >>> 18]
+    encoded[out++] = BASE64_ALPHABET[(bits >>> 12) & 63]
+    encoded[out++] = hasSecond ? BASE64_ALPHABET[(bits >>> 6) & 63] : 61
+    encoded[out] = 61
+  }
+  return new TextDecoder().decode(encoded)
+}
+
+export function gemmaFailure(error) {
+  const detail = String(error?.message || '')
+  const code = error?.code === 'timeout' ? 'timeout'
+    : error?.code === 'response_too_large' ? 'empty_response'
+    : /429|3040|capacity|rate.limit/i.test(detail) ? 'capacity'
+    : /quota|credit|limit.exceeded/i.test(detail) ? 'quota'
+    : /401|403|unauthoriz|permission/i.test(detail) ? 'permission'
+    : /timeout|timed.out|deadline/i.test(detail) ? 'timeout'
+    : /image|format|invalid|schema|input|400/i.test(detail) ? 'input'
+    : /文字を読み取れません|empty|response/i.test(detail) ? 'empty_response' : 'unknown'
+  const messages = {
+    capacity: 'AIが混雑しています。時間をおいて再試行してください', quota: 'AIの利用枠を確認してください',
+    permission: 'AIの利用権限を確認してください',
+    timeout: 'AIの応答がタイムアウトしました。処理が続いている可能性があります。端末内OCRをご利用ください',
+    input: 'AIが画像入力を受け付けませんでした', empty_response: 'AIの応答から文字を取得できませんでした',
+    unknown: 'AI画像認識に失敗しました',
+  }
+  // Never return a provider message/name: it can contain receipt or prompt text.
+  return { code, error: messages[code], automatic_retries: 0,
+    ...(code === 'timeout' ? { inference_status: 'unknown' } : {}) }
+}
+
+export async function runGemmaInference(ai, inputs, mode, { timeoutMs = GEMMA_TIMEOUT_MS } = {}) {
+  const timeoutError = new OcrBoundaryError('timeout', 504, 'Gemma inference deadline exceeded')
+  return withOcrDeadline(async signal => {
+    const result = await ai.run(GEMMA_MODEL, inputs, {
+      signal, returnRawResponse: true,
+      tags: ['app:kakeibo', 'feature:ocr', 'mode:' + mode, 'trigger:user'],
+    })
+    // Workers AI raw responses allow a byte limit before JSON parsing. Keep
+    // object responses compatible with local/test bindings and older runtimes.
+    if (result instanceof Response) {
+      if (!result.ok) {
+        void result.body?.cancel().catch(() => {})
+        throw new Error('Workers AI HTTP ' + result.status)
+      }
+      let bytes
+      try { bytes = await readBoundedOcrBytes(result, GEMMA_MAX_RESPONSE_BYTES, signal) }
+      catch (error) {
+        if (error?.code === 'body_too_large') throw new OcrBoundaryError('response_too_large', 502, 'Gemma response exceeds byte limit')
+        throw error
+      }
+      let output
+      try { output = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes)) }
+      catch { throw new Error('Gemma response is not valid JSON') }
+      return normalizeGemmaText(output)
+    }
+    return normalizeGemmaText(result)
+  }, timeoutMs, timeoutError)
+}
+
 export function normalizeGemmaText(result) {
   const raw = typeof result === 'string' ? result : (result?.response || result?.description || result?.output_text || result?.choices?.[0]?.message?.content || '')
-  if (typeof raw !== 'string' || !raw.trim()) throw new Error('画像から文字を読み取れませんでした')
+  const text = typeof raw === 'string' ? raw.slice(0, 16000).trim() : ''
+  if (!text) throw new Error('画像から文字を読み取れませんでした')
   // Preserve lines so the existing Japanese receipt/statement parser can handle them.
-  return raw.trim().slice(0, 16000)
+  return text
 }
 export async function recognizeWithGemma(ai, bytes, mime, mode) {
   if (!ai?.run) throw new Error('AIの接続が設定されていません')
   if (!['image/jpeg', 'image/png', 'image/webp'].includes(mime)) throw new Error('対応していない画像形式です')
-  if (bytes.byteLength > 4 * 1024 * 1024) throw new Error('画像は4MB以下にしてください')
-  const base64 = Array.from(new Uint8Array(bytes), b => String.fromCharCode(b)).join('')
-  const imageUrl = 'data:' + mime + ';base64,' + btoa(base64)
+  if (!bytes?.byteLength || bytes.byteLength > 4 * 1024 * 1024) throw new Error('画像は4MB以下にしてください')
+  mode = ['receipt', 'statement', 'portfolio', 'portfolio-detail'].includes(mode) ? mode : 'statement'
+  const imageUrl = 'data:' + mime + ';base64,' + gemmaImageBase64(bytes)
   const instruction = mode === 'portfolio-detail'
     ? [
       'これはSBI証券の投資信託「銘柄詳細」画面です。1銘柄の下にNISA（成長）とNISA（つみたて）が別々のカードで表示される場合があります。',
@@ -67,7 +149,7 @@ export async function recognizeWithGemma(ai, bytes, mime, mode) {
       '支払方法は画面で明示された場合のみ出力してください。Suicaの利用履歴のように見えても画面に記載がない場合は「不明」。',
       '複数取引は省略も結合もせず、読み取れない値は「不明」としてください。'
     ].join('\n')
-  const result = await ai.run(GEMMA_MODEL, {
+  return runGemmaInference(ai, {
     messages: [{ role: 'user', content: [
       { type: 'text', text: instruction + ' 読めない箇所は推測せず「不明」と書いてください。説明やMarkdownを追加しないでください。' },
       { type: 'image_url', image_url: { url: imageUrl } }
@@ -75,6 +157,5 @@ export async function recognizeWithGemma(ai, bytes, mime, mode) {
     max_completion_tokens: 2048,
     chat_template_kwargs: { enable_thinking: false },
     temperature: 0
-  })
-  return normalizeGemmaText(result)
+  }, mode)
 }

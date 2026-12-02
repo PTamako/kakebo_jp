@@ -394,19 +394,19 @@ async function saveCardFromSheet(payload){
   busy.value=true
   try{
     const currentName=selectedCard.value
+    if(alertSettingsChanged){
+      const alertResult=await props.api('credit-card-spending-alerts',{
+        method:'POST',body:JSON.stringify({name:payload.oldName||name,settings:alertSettings})
+      })
+      if(!alertResult?.ok)throw Error('カード通知設定を保存できませんでした')
+      cardAlertSettings.value={name:payload.oldName||name,...alertSettings,version:alertResult.version}
+    }
     const metadataChanged=payload.mode==='add'||detailsChanged
     const response=metadataChanged?
       await props.api(payload.mode==='add'?'payment-sources':'payment-sources/update',{
        method:'POST',body:JSON.stringify(legacyPayload)
       }):{ok:true,changed:false}
     if(!response?.ok)throw Error('保存結果を確認できません')
-    if(alertSettingsChanged){
-      const alertResult=await props.api('credit-card-spending-alerts',{
-        method:'POST',body:JSON.stringify({name,settings:alertSettings})
-      })
-      if(!alertResult?.ok)throw Error('カード通知設定を保存できませんでした')
-      cardAlertSettings.value={name,...alertSettings,version:alertResult.version}
-    }
     // The backend already commits the rename and all foreign references; only
     // refresh the client snapshot and selection after that transaction succeeds.
     if(payload.mode==='edit'&&name!==currentName){
@@ -425,6 +425,7 @@ async function saveCardFromSheet(payload){
       if(bill.value.name===currentName)bill.value.name=name
     }
     selectedCard.value=name
+    if(alertSettingsChanged&&cardAlertSettings.value)cardAlertSettings.value={...cardAlertSettings.value,name}
     for(const grant of shareChanges){
       if(!cardShareTargets.value.some(x=>x.user_id===grant.grantee_user_id))
         throw Error('家庭メンバーの設定を再読み込みしてください')

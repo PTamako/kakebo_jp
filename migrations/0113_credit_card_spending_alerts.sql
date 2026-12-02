@@ -28,9 +28,8 @@ WHEN NOT EXISTS(
 )
 BEGIN SELECT RAISE(ABORT,'CREDIT_CARD_ALERT_OWNER_REQUIRED'); END;
 CREATE TRIGGER IF NOT EXISTS trg_credit_card_spending_alert_identity_immutable
-BEFORE UPDATE OF payment_source,household_id,owner_user_id ON credit_card_spending_alert_settings
-WHEN NEW.payment_source<>OLD.payment_source OR NEW.household_id<>OLD.household_id
- OR NEW.owner_user_id<>OLD.owner_user_id
+BEFORE UPDATE OF household_id,owner_user_id ON credit_card_spending_alert_settings
+WHEN NEW.household_id<>OLD.household_id OR NEW.owner_user_id<>OLD.owner_user_id
 BEGIN SELECT RAISE(ABORT,'CREDIT_CARD_ALERT_OWNER_IMMUTABLE'); END;
 INSERT OR IGNORE INTO schema_migrations(version,description)
  VALUES('schema-0113-credit-card-spending-alerts',

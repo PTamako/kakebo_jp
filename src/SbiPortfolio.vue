@@ -1119,8 +1119,9 @@ onUnmounted(() => { if(checkTimer!==null)clearTimeout(checkTimer); for (const ti
 .sbi-activity-main{background:var(--blue);color:#fff;border:1px solid var(--blue)}
 .sbi-activity-secondary,.sbi-activity-external{background:var(--paper);color:var(--blue-dark);border:1px solid var(--line)}
 .sbi-activity-external{grid-column:auto}
-.sbi-activity-month{display:flex;align-items:center;justify-content:space-between;gap:9px;color:var(--muted);font-size:11px;font-weight:700}
-.sbi-activity-month input{min-width:0;max-width:170px;padding:8px 9px;min-height:40px;box-sizing:border-box;border-radius:10px;border:1px solid var(--line);background:var(--card);color:var(--ink);font-size:13px}
+.sbi-activity-month{display:grid;grid-template-columns:max-content minmax(0,1fr);align-items:center;gap:9px;min-width:0;color:var(--muted);font-size:11px;font-weight:700}
+.sbi-activity-month>span{white-space:nowrap}
+.sbi-activity-month input{width:100%;min-width:0;max-width:100%;padding:8px 9px;min-height:44px;box-sizing:border-box;border-radius:10px;border:1px solid var(--line);background:var(--card);color:var(--ink);font-size:16px}
 .sbi-activity-row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;align-items:center;padding:9px 0;border-top:1px solid var(--line)}
 .sbi-activity-row .sbi-row-main{display:grid;gap:2px;min-width:0}
 .sbi-activity-row .sbi-row-main strong{font-size:12px}

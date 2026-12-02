@@ -62,20 +62,20 @@ const alertDraft=computed(()=>{
  const lower=lowerThreshold.value===''?0:Number(lowerThreshold.value)
  const upper=upperThreshold.value===''?0:Number(upperThreshold.value)
  return {enabled:alertEnabled.value,lowerEnabled:alertEnabled.value&&lower>0,
-  lowerThresholdJpy:lower,upperEnabled:alertEnabled.value&&upper>0,
-  upperThresholdJpy:upper,cycleStartMonth:Number(cycleStartMonth.value),
+  lowerThresholdJpy:lower>0?lower:0,upperEnabled:alertEnabled.value&&upper>0,
+  upperThresholdJpy:upper>0?upper:0,cycleStartMonth:Number(cycleStartMonth.value),
   cycleStartDay:Number(cycleStartDay.value)}
 })
 const alertValid=computed(()=>{
- if(!alertEnabled.value)return true
  const x=alertDraft.value
- return (x.lowerEnabled||x.upperEnabled)&&
+ const validCycle=Number.isInteger(x.cycleStartMonth)&&x.cycleStartMonth>=1&&x.cycleStartMonth<=12&&
+  Number.isInteger(x.cycleStartDay)&&x.cycleStartDay>=1&&x.cycleStartDay<=31&&
+  x.cycleStartDay<=new Date(2024,x.cycleStartMonth,0).getDate()
+ if(!alertEnabled.value)return validCycle
+ return validCycle&&(x.lowerEnabled||x.upperEnabled)&&
   (!x.lowerEnabled||Number.isSafeInteger(x.lowerThresholdJpy)&&x.lowerThresholdJpy<=100000000)&&
   (!x.upperEnabled||Number.isSafeInteger(x.upperThresholdJpy)&&x.upperThresholdJpy<=100000000)&&
   (!x.lowerEnabled||!x.upperEnabled||x.lowerThresholdJpy<x.upperThresholdJpy)&&
-  Number.isInteger(x.cycleStartMonth)&&x.cycleStartMonth>=1&&x.cycleStartMonth<=12&&
-  Number.isInteger(x.cycleStartDay)&&x.cycleStartDay>=1&&x.cycleStartDay<=31&&
-  x.cycleStartDay<=new Date(2024,x.cycleStartMonth,0).getDate()
 })
 const alertDirty=computed(()=>{
  if(!isEdit.value||sourceType.value!=='standard'||statGroup.value!=='card')return false

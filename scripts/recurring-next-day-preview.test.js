@@ -53,7 +53,7 @@ test('UI clearly separates tomorrow-only exclusion from due entries and keeps mo
   assert.match(ui, /recurringDueEntries/)
   assert.match(ui, /<h4>明日の記帳予定<\/h4>/)
   assert.match(ui, /この回を除外/)
-  assert.match(ui, /<h4>未記帳分<\/h4>/)
+  assert.match(ui, /recurringPeriod==='past'\?'前月以前の未記帳分':'今月の未記帳分'/)
   assert.match(ui, /v-for="candidate in recurringTomorrowEntries"/)
   assert.match(ui, /v-for="candidate in recurringDueEntries"/)
   assert.match(ui, /selectedRecurring = computed\(\(\) => recurringDueEntries.value.filter/)

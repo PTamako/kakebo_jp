@@ -72,6 +72,7 @@ const billFor=p=>bills.value.find(b=>b.planId===p.id&&b.periodMonth===displayedP
 const latestKnownAmount=computed(()=>plans.value.reduce((sum,p)=>sum+Number(billFor(p)?.amountJpy||0),0))
 const unpostedReview=computed(()=>buildVariableBillReview(plans.value,
  [...bills.value,...postedPeriods.value],today()))
+const draftReviewCount=computed(()=>unpostedReview.value.filter(item=>item.bill).length)
 const reviewClipped=computed(()=>plans.value.some(p=>p.enabled&&p.startMonth<variableBillReviewStartMonth(today())))
 const reviewStatusLabel={missing:'請求待ち',incomplete:'入力待ち',ready:'記帳可能',scheduled:'自動記帳待ち'}
 const billLabel=p=>{
@@ -200,21 +201,16 @@ watch(()=>props.refreshKey,()=>{if(props.inline)void refresh()})
  <div v-if="inline || expanded" class="body">
   <p v-if="error" role="alert" class="error">{{error}}</p>
   <p v-if="notice" role="status" class="hint">{{notice}}</p>
-  <RecurringCostOverview title="変動金額" kind="variable" :count="plans.length"
-    primary-label="当月・次回の入力済み額" :primary-value="yen(latestKnownAmount)"
-    secondary-label="過去の未記帳" :secondary-value="ready?unpostedReview.length+'件':'—'"
-    note="入力済み額には未記帳の請求も含みます。"
-    add-label="変動費を追加" @add="newPlan" />
   <section class="variable-review-card" aria-label="変動費の記帳確認">
    <div class="variable-review-heading">
-    <div><h3>未記帳の確認</h3><p>前月以前の請求</p></div>
+    <div><h3>過去の請求を確認</h3><p>前月以前の請求</p></div>
     <button type="button" class="variable-review-toggle" :disabled="busy"
      :aria-expanded="reviewOpen" aria-controls="variable-unposted-review" @click="reviewUnposted">
      {{reviewOpen?'候補を閉じる':'未記帳分を確認'}}
     </button>
    </div>
    <div v-if="reviewOpen&&ready" id="variable-unposted-review" class="variable-review-results">
-    <p class="hint" role="status">未記帳 {{unpostedReview.length}}件</p>
+    <p class="hint" role="status">未入力 {{unpostedReview.length-draftReviewCount}}件 · 下書きあり {{draftReviewCount}}件</p>
     <p v-if="reviewClipped" class="hint">過去10年分まで（それ以前の保存済み下書きも表示）</p>
     <p v-if="!unpostedReview.length" class="variable-empty">過去の未記帳の請求はありません。</p>
     <div v-else class="variable-review-list">
@@ -225,14 +221,19 @@ watch(()=>props.refreshKey,()=>{if(props.inline)void refresh()})
        <span>{{item.periodMonth}} · {{item.bill?.amountJpy?yen(item.bill.amountJpy):'金額未確定'}}</span>
        <small>{{item.plan.paymentSource}}<template v-if="item.bill?.expenseDate"> · 記帳日 {{item.bill.expenseDate}}</template></small>
       </div>
-      <span class="plan-state" :class="{'is-due':item.status==='ready'}">{{reviewStatusLabel[item.status]}}</span>
+      <span class="plan-state" :class="{'is-due':item.status==='ready'}">{{item.bill?'下書きあり · ':''}}{{reviewStatusLabel[item.status]}}</span>
       <button type="button" :disabled="busy"
-       :aria-label="item.plan.name+' '+item.periodMonth+' '+(item.bill?'請求を確認':'請求を入力')"
-       @click="openBill(item.plan,item.periodMonth)">{{item.bill?'請求を確認':'請求を入力'}}</button>
+       :aria-label="item.plan.name+' '+item.periodMonth+' '+(item.bill?'下書きを開く':'請求を入力')"
+       @click="openBill(item.plan,item.periodMonth)">{{item.bill?'下書きを開く':'請求を入力'}}</button>
      </article>
     </div>
    </div>
   </section>
+  <RecurringCostOverview title="変動金額" kind="variable" :count="plans.length"
+    primary-label="当月・次回の入力済み額" :primary-value="yen(latestKnownAmount)"
+    secondary-label="過去の要確認" :secondary-value="ready?unpostedReview.length+'件':'—'"
+    note="入力済み額には未記帳の請求も含みます。"
+    add-label="変動費を追加" @add="newPlan" />
   <section class="variable-register-card" aria-label="登録済みの変動費">
    <div class="variable-list-heading"><h3>登録済みの変動費</h3><span>{{plans.length}}件</span></div>
   <p v-if="ready&&!plans.length&&!planEditor" class="variable-empty">まだ登録がありません。電気・ガス・水道などを追加できます。</p>

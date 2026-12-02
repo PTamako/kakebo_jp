@@ -20,7 +20,7 @@ test('fixed costs show saved items by default; the editor is not mounted until r
  const firstList=finance.indexOf('<OriginalFixedCostList default-open')
  const firstReview=finance.indexOf('aria-label="固定費の記帳確認"')
  const overview=finance.indexOf('<RecurringCostOverview title="固定金額"')
- assert.ok(overview>0&&firstReview>overview&&firstList>firstReview,'fixed review must be directly above the registered list, below the overview')
+ assert.ok(firstReview>0&&overview>firstReview&&firstList>overview,'past bills precede the overview and the registered list')
 })
 
 test('variable costs open as a compact overview, not duplicate heading and two-level expanded form',()=>{

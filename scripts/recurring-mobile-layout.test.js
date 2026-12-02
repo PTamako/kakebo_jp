@@ -74,7 +74,7 @@ test('mobile fixed expense form removes redundant text and avoids a tall blank g
 
 test('review card stays distinct from the background and collapses into a compact iPhone row', () => {
   assert.match(review, /class="recurring-review-heading"/)
-  assert.match(review, /過去分・明日の予定/)
+  assert.match(review, /前月以前の未記帳分/)
   assert.match(review, /aria-controls="recurring-candidate-list"/)
   assert.match(review, /未記帳分を確認/)
   assert.match(source, /\.recurring-common-review-area>\.recurring-review-panel\{\s*background:#fff;[^}]*border-left:3px solid var\(--blue\)/)
@@ -102,7 +102,7 @@ test('fixed-expense form, due review and saved plans remain peer cards inside th
   const overviewIndex=fixedPanel.indexOf('<RecurringCostOverview')
   const reviewIndex=fixedPanel.indexOf('class="recurring-common-review-area"')
   const listIndex=fixedPanel.indexOf('<OriginalFixedCostList')
-  assert.ok(overviewIndex>=0 && overviewIndex<reviewIndex && reviewIndex<listIndex,'fixed review must precede registered fixed costs')
+  assert.ok(reviewIndex>=0 && reviewIndex<overviewIndex && overviewIndex<listIndex,'fixed review must precede registered fixed costs')
   assert.doesNotMatch(fixed, /recurring-review-panel|recurring-list-disclosure/)
   assert.doesNotMatch(review, /recurring-form-layout|recurring-list-disclosure/)
   assert.doesNotMatch(registered, /recurring-form-layout|reviewRecurring/)

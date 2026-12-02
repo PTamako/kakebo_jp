@@ -697,7 +697,14 @@ const editingPlanId = ref('')
 // explicit 119-month safety limit. Manual lookback options remain available.
 const recurringAutoWindow = computed(() => recurringReviewWindow(plans.value,currentRecurringMonth()))
 const recurringPreview = ref([])
-const recurringDueEntries = computed(() => recurringPreview.value.filter(row => !row.upcoming))
+const recurringPeriod=ref('past')
+function selectRecurringPeriod(period){
+  recurringPeriod.value=period
+  recurringSelected.value=new Set()
+  recurringSwipeOpenKey.value=''
+}
+const recurringDueEntries = computed(() => recurringPreview.value.filter(row =>
+  !row.upcoming && (recurringPeriod.value==='past' ? row.month<currentRecurringMonth() : row.month===currentRecurringMonth())))
 const recurringTomorrowEntries = computed(() => recurringPreview.value.filter(row => row.upcoming && !row.conflict))
 const recurringSelected = ref(new Set())
 const recurringExclusions = ref([])
@@ -1414,19 +1421,8 @@ async function reviewRecurring() {
     recurringPreview.value=preview
     recurringListOpen.value=true
     recurringSwipeOpenKey.value=''
-    const current=currentRecurringMonth()
-    const today=new Date().toLocaleDateString('sv-SE')
-    const tomorrow=nextCivilDay(today)
-    const due=preview.filter(row=>!row.upcoming)
-    const upcoming=preview.filter(row=>row.date===tomorrow)
-    recurringSelected.value=new Set(due.filter(row=>!row.conflict && row.month===current && row.date<=today).map(recurringKey))
-    const conflicts=due.filter(x=>x.conflict).length
-    const historical=due.filter(row=>row.month<current).length
-    recurringMessage.value=preview.length
-      ? '未記帳 '+due.length+'件 · 明日 '+upcoming.length+'件'+
-        (conflicts?' · 重複 '+conflicts+'件':'')+
-        (historical?' · 過去分は現在の設定金額による推定です':'')
-      : '未記帳・明日の記帳予定はありません'
+    selectRecurringPeriod('past')
+    recurringMessage.value=''
   }catch(e){recurringMessage.value='未記帳分を確認できません：'+e.message}
   finally{recurringBusy.value=false}
 }
@@ -1763,34 +1759,12 @@ function onCardRemove(value){
   <section id="recurring-cost-panel-fixed" class="recurring-cost-type-panel" role="tabpanel"
     aria-labelledby="recurring-cost-tab-fixed"
     v-show="managementTab === 'plans' && recurringCostTab === 'fixed'">
-  <RecurringCostOverview title="固定金額" kind="fixed"
-    :count="plans.length" primary-label="今月予定額" :primary-value="yen(recurringMonthlyTotal)"
-    secondary-label="今月対象" :secondary-value="currentEligiblePlans.length+'件'"
-    note="家賃・定額サービスなど。記帳方法は各項目で設定できます。"
-    add-label="固定費を追加" @add="openNewFixedPlan" />
-  <RecurringFormSheet :open="managementTab === 'plans' && recurringCostTab === 'fixed' && fixedPlanEditorOpen"
-    :busy="recurringBusy" :title="editingPlanId ? '固定費を編集' : '固定費を追加'"
-    subtitle="名称・金額・周期を設定します。" @close="cancelPlanEdit">
-   <div v-if="fixedPlanEditorOpen" id="fixed-cost-editor" class="recurring-editor-shell">
-  <article class="finance-panel recurring-manager-panel">
-    <h2>{{editingPlanId ? '固定費を編集' : '固定費を追加'}}</h2>
-    <FixedCostEditorFields :model="plan" v-model:cycleChoice="planCycleChoice"
-      :cycle-options="planCycleOptions" :categories="orderedCategories"
-      :payment-choices="[...orderedPayments.map(source=>({value:source,label:source})),
-        ...(plan.paymentSource&&!props.paymentSources.includes(plan.paymentSource)
-         ?[{value:plan.paymentSource,label:plan.paymentSource+'（既存の設定）'}]:[])]"
-      :category-label="categoryLabel" />
-    <div class="finance-actions recurring-save-actions"><button type="button" @click="addPlan" :disabled="recurringBusy || !settingsReady">{{editingPlanId ? '変更を保存' : '固定費を登録'}}</button>
-    <button type="button" :disabled="recurringBusy" @click="cancelPlanEdit">キャンセル</button></div>
-  </article>
-   </div>
-  </RecurringFormSheet>
   <section v-show="managementTab === 'plans' && recurringCostTab === 'fixed'" class="recurring-common-review-area" aria-label="固定費の記帳確認">
   <article class="finance-panel recurring-review-panel" :class="{ 'is-expanded': recurringCostTab === 'fixed' && recurringListOpen }" aria-label="固定費の記帳確認">
       <div class="recurring-review-heading">
         <div>
           <h3>未記帳の確認</h3>
-          <p>固定金額：過去分・明日の予定</p>
+          <p>前月以前の未記帳分</p>
         </div>
       </div>
       <p v-if="recurringCostTab === 'fixed' && recurringAutoWindow.clipped" class="recurring-window-note">過去10年分まで</p>
@@ -1799,25 +1773,13 @@ function onCardRemove(value){
         <button v-if="recurringCostTab === 'fixed' && recurringListOpen && recurringDueEntries.length" type="button" :disabled="recurringBusy || !selectedRecurring.length" @click="applyRecurring">選択した{{selectedRecurring.length}}件を登録</button>
       </div>
       <div v-if="recurringCostTab === 'fixed' && recurringListOpen" id="recurring-candidate-list" class="recurring-review-results">
-        <section v-if="recurringTomorrowEntries.length" class="recurring-review-group recurring-review-upcoming" aria-label="明日の記帳予定">
-          <div class="recurring-review-group-heading">
-            <div><h4>明日の記帳予定</h4><p>前日から除外可能</p></div>
-            <span class="recurring-review-count">{{recurringTomorrowEntries.length}}件</span>
-          </div>
-          <div class="recurring-upcoming-list">
-            <div v-for="candidate in recurringTomorrowEntries" :key="recurringKey(candidate)" class="recurring-upcoming-item">
-              <div class="recurring-upcoming-details">
-                <strong class="recurring-candidate-name">{{candidate.name}}</strong>
-                <span class="recurring-candidate-date">{{candidate.date}} · {{plans.find(p=>p.id===candidate.planId)?.postingMode==='auto' ? '自動記帳' : '確認して記帳'}}</span>
-              </div>
-              <strong class="recurring-candidate-amount">{{yen(candidate.amount)}}</strong>
-              <button type="button" class="recurring-upcoming-skip" :disabled="recurringBusy" :aria-label="candidate.name+' '+candidate.date+'の記帳を除外'" @click="dismissRecurring(candidate)">この回を除外</button>
-            </div>
-          </div>
-        </section>
+        <div class="finance-actions" role="group" aria-label="対象期間">
+          <button type="button" :aria-pressed="recurringPeriod==='past'" @click="selectRecurringPeriod('past')">前月以前</button>
+          <button type="button" :aria-pressed="recurringPeriod==='current'" @click="selectRecurringPeriod('current')">今月・明日の予定</button>
+        </div>
         <section v-if="recurringDueEntries.length" class="recurring-review-group" aria-label="未記帳分">
           <div class="recurring-review-group-heading">
-            <div><h4>未記帳分</h4><p>記帳する項目を選択してください。</p></div>
+            <div><h4>{{recurringPeriod==='past'?'前月以前の未記帳分':'今月の未記帳分'}}</h4><p>記帳する項目を選択してください。</p></div>
             <span class="recurring-review-count">{{recurringDueEntries.length}}件</span>
           </div>
           <p class="recurring-review-selection" role="status">選択額 {{yen(recurringPreviewTotal)}}</p>
@@ -1841,10 +1803,48 @@ function onCardRemove(value){
           </div>
           <p class="recurring-swipe-tip">左スワイプで除外</p>
         </section>
-        <p v-if="!recurringPreview.length" class="recurring-review-empty">未記帳分・明日の記帳予定はありません。</p>
+        <section v-if="recurringPeriod==='current' && recurringTomorrowEntries.length" class="recurring-review-group recurring-review-upcoming" aria-label="明日の記帳予定">
+          <div class="recurring-review-group-heading">
+            <div><h4>明日の記帳予定</h4><p>前日から除外可能</p></div>
+            <span class="recurring-review-count">{{recurringTomorrowEntries.length}}件</span>
+          </div>
+          <div class="recurring-upcoming-list">
+            <div v-for="candidate in recurringTomorrowEntries" :key="recurringKey(candidate)" class="recurring-upcoming-item">
+              <div class="recurring-upcoming-details">
+                <strong class="recurring-candidate-name">{{candidate.name}}</strong>
+                <span class="recurring-candidate-date">{{candidate.date}} · {{plans.find(p=>p.id===candidate.planId)?.postingMode==='auto' ? '自動記帳' : '確認して記帳'}}</span>
+              </div>
+              <strong class="recurring-candidate-amount">{{yen(candidate.amount)}}</strong>
+              <button type="button" class="recurring-upcoming-skip" :disabled="recurringBusy" :aria-label="candidate.name+' '+candidate.date+'の記帳を除外'" @click="dismissRecurring(candidate)">この回を除外</button>
+            </div>
+          </div>
+        </section>
+        <p v-if="!recurringDueEntries.length && (recurringPeriod==='past' || !recurringTomorrowEntries.length)" class="recurring-review-empty">この期間の対象はありません。</p>
       </div>
   </article>
   </section>
+  <RecurringCostOverview title="固定金額" kind="fixed"
+    :count="plans.length" primary-label="今月予定額" :primary-value="yen(recurringMonthlyTotal)"
+    secondary-label="今月対象" :secondary-value="currentEligiblePlans.length+'件'"
+    note="家賃・定額サービスなど。記帳方法は各項目で設定できます。"
+    add-label="固定費を追加" @add="openNewFixedPlan" />
+  <RecurringFormSheet :open="managementTab === 'plans' && recurringCostTab === 'fixed' && fixedPlanEditorOpen"
+    :busy="recurringBusy" :title="editingPlanId ? '固定費を編集' : '固定費を追加'"
+    subtitle="名称・金額・周期を設定します。" @close="cancelPlanEdit">
+   <div v-if="fixedPlanEditorOpen" id="fixed-cost-editor" class="recurring-editor-shell">
+  <article class="finance-panel recurring-manager-panel">
+    <h2>{{editingPlanId ? '固定費を編集' : '固定費を追加'}}</h2>
+    <FixedCostEditorFields :model="plan" v-model:cycleChoice="planCycleChoice"
+      :cycle-options="planCycleOptions" :categories="orderedCategories"
+      :payment-choices="[...orderedPayments.map(source=>({value:source,label:source})),
+        ...(plan.paymentSource&&!props.paymentSources.includes(plan.paymentSource)
+         ?[{value:plan.paymentSource,label:plan.paymentSource+'（既存の設定）'}]:[])]"
+      :category-label="categoryLabel" />
+    <div class="finance-actions recurring-save-actions"><button type="button" @click="addPlan" :disabled="recurringBusy || !settingsReady">{{editingPlanId ? '変更を保存' : '固定費を登録'}}</button>
+    <button type="button" :disabled="recurringBusy" @click="cancelPlanEdit">キャンセル</button></div>
+  </article>
+   </div>
+  </RecurringFormSheet>
   <OriginalFixedCostList default-open compact-header
     :items="plans" :busy="recurringBusy" :yen="yen"
     :category-label="categoryLabel" :next-label="p=>recurringPlanNextLabel(recurringStatusFor(p))"

@@ -25,5 +25,7 @@ jobs:
         run: node --test tests/homeflow-ledger.test.mjs scripts/homeflow-service-bridge.test.js tests/credit-card-spending-alerts.test.mjs
       - name: Install the existing project dependencies
         run: npm ci
+      - name: Build the Kakeibo UI without running unrelated full-suite tests
+        run: npx vite build
       - name: Bundle private bridge without deploying or creating a Preview Worker
         run: npx wrangler deploy --config wrangler.homeflow-bridge.toml --dry-run --outdir .wrangler/private-bridge-dryrun

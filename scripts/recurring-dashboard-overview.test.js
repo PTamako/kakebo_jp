@@ -19,7 +19,8 @@ test('fixed costs show saved items by default; the editor is not mounted until r
  assert.match(list,/<details class="recurring-list-disclosure" :open="defaultOpen">/)
  const firstList=finance.indexOf('<OriginalFixedCostList default-open')
  const firstReview=finance.indexOf('aria-label="固定費の記帳確認"')
- assert.ok(firstList>0&&firstReview>firstList,'saved list must precede review card')
+ const overview=finance.indexOf('<RecurringCostOverview title="固定金額"')
+ assert.ok(overview>0&&firstReview>overview&&firstList>firstReview,'fixed review must be directly above the registered list, below the overview')
 })
 
 test('variable costs open as a compact overview, not duplicate heading and two-level expanded form',()=>{
@@ -45,11 +46,13 @@ test('variable costs open as a compact overview, not duplicate heading and two-l
  assert.match(variable,/watch\(\(\)=>props.refreshKey,\(\)=>\{if\(props.inline\)void refresh\(\)\}\)/)
 })
 
-test('posting review is fixed-only; variable costs confirm bills on their own cards',()=>{
+test('fixed posting review belongs to the fixed tab; variable bills use their own review and cards',()=>{
  const fixedPanelEnd=finance.indexOf('<section id="recurring-cost-panel-variable"')
  const common=finance.indexOf('class="recurring-common-review-area"')
  const lastVariable=finance.indexOf('<VariableRecurringCosts v-if="variableCostTabVisited"')
- assert.ok(common>lastVariable && lastVariable>fixedPanelEnd)
+ const fixedPanelStart=finance.indexOf('<section id="recurring-cost-panel-fixed"')
+ const registered=finance.indexOf('<OriginalFixedCostList default-open')
+ assert.ok(fixedPanelStart<common && common<registered && registered<fixedPanelEnd && fixedPanelEnd<lastVariable)
  assert.match(finance,/v-show="managementTab === 'plans' && recurringCostTab === 'fixed'" class="recurring-common-review-area"/)
  assert.match(finance,/<button v-if="recurringCostTab === 'fixed'"[^>]*@click="reviewRecurring"/)
  assert.doesNotMatch(finance,/@click="openVariableBillReview"/)

@@ -426,6 +426,18 @@ try{
 
     // Recurrence is a single bottom-sheet dropdown, with independently chosen
     // multiple weekdays/dates. Never expand all frequency options inline.
+    const fixedPanel=page.locator('#recurring-cost-panel-fixed')
+    const fixedReview=fixedPanel.locator('.recurring-common-review-area')
+    await fixedReview.getByRole('button',{name:'未記帳分を確認',exact:true}).waitFor()
+    const fixedCardOrder=await fixedPanel.evaluate(node=>{
+      const overview=node.querySelector('.recurring-overview')
+      const review=node.querySelector('.recurring-common-review-area')
+      const list=node.querySelector('.recurring-plans-panel')
+      return {overview:!!overview,reviewBeforeList:!!review&&!!list&&review.getBoundingClientRect().bottom<=list.getBoundingClientRect().top+1,
+        reviewInPanel:!!review&&review.parentElement===node,overviewBeforeReview:!!overview&&!!review&&overview.getBoundingClientRect().bottom<=review.getBoundingClientRect().top+1}
+    })
+    assert.ok(fixedCardOrder.overview&&fixedCardOrder.reviewBeforeList&&fixedCardOrder.reviewInPanel&&fixedCardOrder.overviewBeforeReview,
+      'Fixed review must be above registered plans and below the overview at '+width+'px: '+JSON.stringify(fixedCardOrder))
     await page.getByRole('button',{name:/固定費を追加/}).click()
     const fixedSheet=page.getByRole('dialog',{name:'固定費を追加'})
     await fixedSheet.waitFor()

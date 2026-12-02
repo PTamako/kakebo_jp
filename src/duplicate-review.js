@@ -5,7 +5,7 @@ export const duplicateMerchantName = value =>
 
 // Review matching is intentionally more forgiving than confirmation and backup
 // fingerprints. Only known, explicit retailer aliases allow a missing branch.
-// Do not strip arbitrary suffixes or match unrelated merchants by amount alone.
+// Do not strip arbitrary suffixes or treat amount alone as proof of duplication.
 const merchantReviewKey = value => duplicateMerchantName(value)
   .replace(/[\u30a1-\u30f6]/g, char => String.fromCharCode(char.charCodeAt(0) - 0x60))
   .replace(/[・･、,，.．。/／()（）［］\[\]_-]/g, '')
@@ -57,6 +57,26 @@ const closeInTime = (a, b) => {
   return left === null || right === null || Math.abs(left - right) <= 5
 }
 
+// A matching amount and category can still warrant a manual check when
+// OCR/statement descriptions differ. Keep these weaker pairs separate from
+// stronger groups so a weak match never joins otherwise unrelated purchases.
+const reviewCategory = row => duplicateMerchantName(row.category)
+  .replace(/^饮食料品$/, '飲食料品')
+const isAmountCategoryCandidate = (a,b) =>
+  (a.row.type || 'expense') === 'expense' &&
+  !!reviewCategory(a.row) && reviewCategory(a.row) === reviewCategory(b.row) &&
+  closeInTime(a.row,b.row)
+
+export function duplicateReviewReason(group) {
+  if (!Array.isArray(group) || group.length < 2) return ''
+  const names = group.map(row=>merchantIdentity(row.merchant))
+  const allMatch = group.every((row,i)=>group.every((other,j)=>
+    i===j || (sameReviewMerchant(names[i],names[j]) && closeInTime(row,other))))
+  if(allMatch) return '店舗・金額一致'
+  if(group.length===2 && !sameReviewMerchant(names[0],names[1])) return '金額・分類一致（店舗要確認）'
+  return '店舗・時刻要確認'
+}
+
 export function findLedgerDuplicateGroups(rows) {
   const byPurchase = new Map()
   for (const row of Array.isArray(rows) ? rows : []) {
@@ -73,12 +93,12 @@ export function findLedgerDuplicateGroups(rows) {
     byPurchase.get(key).push({row, merchant})
   }
 
-  const duplicates = []
+  const duplicates = [], weakerPairs = []
   for (const bucket of byPurchase.values()) {
     if (bucket.length < 2) continue
     // Group connected candidates; two distant timed purchases never match
     // directly, but an untimed row can still be flagged for manual review.
-    const visited = new Set()
+    const visited = new Set(), componentByIndex = new Map()
     for (let i = 0; i < bucket.length; i++) {
       if (visited.has(i)) continue
       const component = [], pending = [i]
@@ -86,6 +106,7 @@ export function findLedgerDuplicateGroups(rows) {
       while (pending.length) {
         const index = pending.pop()
         component.push(bucket[index].row)
+        componentByIndex.set(index,i)
         for (let j = 0; j < bucket.length; j++) {
           if (!visited.has(j) && sameReviewMerchant(bucket[index].merchant, bucket[j].merchant) && closeInTime(bucket[index].row, bucket[j].row)) {
             visited.add(j)
@@ -95,8 +116,19 @@ export function findLedgerDuplicateGroups(rows) {
       }
       if (component.length > 1) duplicates.push(component.sort((a,b) => String(a.time || '').localeCompare(String(b.time || ''))))
     }
+    for(let i=0;i<bucket.length;i++){
+      for(let j=i+1;j<bucket.length;j++){
+        if(componentByIndex.get(i)===componentByIndex.get(j)) continue
+        if(!sameReviewMerchant(bucket[i].merchant,bucket[j].merchant) &&
+          isAmountCategoryCandidate(bucket[i],bucket[j])){
+          weakerPairs.push([bucket[i].row,bucket[j].row].sort((a,b)=>String(a.time||'').localeCompare(String(b.time||''))))
+        }
+      }
+    }
   }
-  return duplicates.sort((a,b) => b[0].date.localeCompare(a[0].date))
+  // Prefer stronger candidates when a screen limits the number displayed.
+  const newestFirst = (a,b)=>b[0].date.localeCompare(a[0].date)
+  return [...duplicates.sort(newestFirst),...weakerPairs.sort(newestFirst)]
 }
 
 const CONFIRMED_DUPLICATES_STORAGE_KEY = 'kakeibo-confirmed-not-duplicates-v1'

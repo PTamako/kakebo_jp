@@ -8,7 +8,7 @@ import OriginalCardManagementPanel from './OriginalCardManagementPanel.vue'
 import { notify, NOTIFICATION_DURATION } from './notifications.js'
 import { sortOtherLast } from './category-sort.js'
 import ReviewTrashActions from './ReviewTrashActions.vue'
-import { findLedgerDuplicateGroups, duplicateReviewSignature, duplicateReviewMerchantLabel } from './duplicate-review.js'
+import { findLedgerDuplicateGroups, duplicateReviewSignature, duplicateReviewMerchantLabel, duplicateReviewReason } from './duplicate-review.js'
 import { duplicateTrashKey, recurringTrashKey, transferTrashKey, visibleReviewedTrash } from './review-trash.js'
 import AmountInput from './AmountInput.vue'
 import MobileChoiceSheet from './MobileChoiceSheet.vue'
@@ -1989,6 +1989,7 @@ function onCardRemove(value){
     <p v-else-if="!pendingDuplicates.length && reviewStateReady">重複候補はありません。</p>
     <div v-for="(group,i) in pendingDuplicates.slice(0,30)" :key="duplicateReviewSignature(group) || i" class="duplicate-review-row">
       <span class="duplicate-review-label">{{group[0].date}} {{duplicateReviewMerchantLabel(group)}} {{yen(group[0].amount)}} · {{group.length}}件</span>
+      <small class="microcopy">{{duplicateReviewReason(group)}}</small>
       <div class="duplicate-review-actions">
         <button type="button" class="duplicate-review-view" @click="emit('open-duplicate', group[0].date)">明細を見る</button>
         <button type="button" class="duplicate-review-ignore" :disabled="reviewStateBusy || !reviewStateReady || !duplicateReviewSignature(group)" @click="setDuplicateConfirmation(group, true)">重複ではない</button>

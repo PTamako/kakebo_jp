@@ -21,7 +21,7 @@ import {ledgerPaymentLabel} from './ledger-payment-label.js'
 import {isOwnHouseholdEntry} from './shared-ledger-edit.js'
 import OriginalKakeiboPages from './OriginalKakeiboPages.vue'
 import {bestMerchantRule} from './merchant-rule-match.js'
-import {findLedgerDuplicateGroups,duplicateReviewMerchantLabel} from './duplicate-review.js'
+import {findLedgerDuplicateGroups,duplicateReviewMerchantLabel,duplicateReviewReason} from './duplicate-review.js'
 import MobileChoiceSheet from './MobileChoiceSheet.vue'
 import {makeFamilyStatsContext} from './family-stats-context.js'
 import {makeFamilyLedgerContext} from './family-ledger-context.js'
@@ -2165,6 +2165,7 @@ watch(()=>props.user.user_id,()=>{
      <p v-if="!memberDuplicateGroups.length" class="help">表示中の明細に重複候補はありません。</p>
      <div v-for="(group,i) in memberDuplicateGroups" :key="i" class="entry">
        <strong>{{group[0].date}} · {{duplicateReviewMerchantLabel(group)}} · ¥{{Number(group[0].amount).toLocaleString('ja-JP')}} · {{group.length}}件</strong>
+       <small class="help">{{duplicateReviewReason(group)}}</small>
        <button type="button" @click="tab='list'">明細を見る</button>
      </div>
      

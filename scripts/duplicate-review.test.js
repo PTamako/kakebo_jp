@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
-import {findLedgerDuplicateGroups,duplicateMerchantName,duplicateReviewMerchantLabel,duplicateReviewSignature} from '../src/duplicate-review.js'
+import {findLedgerDuplicateGroups,duplicateMerchantName,duplicateReviewMerchantLabel,duplicateReviewSignature,duplicateReviewReason} from '../src/duplicate-review.js'
 
 const first = {
   id:101, date:'2026-10-28', time:'12:37', amount:311, type:'expense',
@@ -33,11 +33,11 @@ test('near times and unknown OCR time still show candidates for human review',()
   assert.equal(groups([first,{...second,time:null}]).length,1)
 })
 
-test('later legitimate purchases, different merchants or amounts are not matched',()=>{
+test('distant times, other dates, amounts and different merchants with different categories do not match',()=>{
   assert.equal(groups([first,{...second,time:'13:15'}]).length,0)
   assert.equal(groups([first,{...second,date:'2026-10-29'}]).length,0)
   assert.equal(groups([first,{...second,amount:312}]).length,0)
-  assert.equal(groups([first,{...second,merchant:'別のスーパー'}]).length,0)
+  assert.equal(groups([first,{...second,merchant:'別のスーパー',category:'交通費'}]).length,0)
   assert.equal(groups([first,{...second,type:'income'}]).length,0)
 })
 
@@ -78,6 +78,7 @@ test('reported screenshot: same day and ¥235 with English branch and Japanese c
   assert.deepEqual(result[0].map(r=>r.id).sort(),[301,302])
   assert.match(duplicateReviewMerchantLabel(result[0]),/Belc 葛飾高砂店/)
   assert.match(duplicateReviewMerchantLabel(result[0]),/ベルク/)
+  assert.equal(duplicateReviewReason(result[0]),'店舗・金額一致')
 })
 
 test('known aliases match shortened card statements without changing the stored merchant names',()=>{
@@ -100,13 +101,26 @@ test('known aliases match shortened card statements without changing the stored 
     duplicateReviewSignature([belcStatement,belcReceipt]))
 })
 
-test('the same amount alone is not enough to claim different shops are duplicates',()=>{
-  for(const changes of [
-    {merchant:'ベルクス葛飾高砂店'}, {merchant:'Belx'}, {merchant:'ローソン'},
-    {merchant:'ベルク松戸店'}, {date:'2026-12-02'}, {amount:236},
-    {type:'income'}, {time:'15:30'}
-  ])assert.equal(groups([belcReceipt,{...belcStatement,...changes}]).length,0,JSON.stringify(changes))
+test('same date, amount and expense category with differing merchants is a weak review candidate only',()=>{
+  for(const merchant of ['ベルクス葛飾高砂店','Belx','ローソン','ベルク松戸店']){
+    const pair=groups([belcReceipt,{...belcStatement,merchant}])
+    assert.equal(pair.length,1,merchant)
+    assert.equal(duplicateReviewReason(pair[0]),'金額・分類一致（店舗要確認）',merchant)
+    assert.equal(groups([belcReceipt,{...belcStatement,merchant,category:'交通費'}]).length,0)
+  }
+  for(const changes of [{date:'2026-12-02'},{amount:236},{type:'income'},{time:'15:30'}])
+    assert.equal(groups([belcReceipt,{...belcStatement,...changes}]).length,0,JSON.stringify(changes))
   assert.equal(groups([belcReceipt,{...belcStatement,merchant:'ベルク葛飾高砂店',time:'21:50'}]).length,1)
+})
+
+test('weak category matches never merge stronger groups or replace their confirmation signatures',()=>{
+  const third={...belcStatement,id:303,merchant:'ローソン'}
+  const strong=groups([belcReceipt,belcStatement])[0]
+  const results=groups([belcReceipt,belcStatement,third])
+  assert.equal(results.length,3)
+  assert.equal(duplicateReviewSignature(results[0]),duplicateReviewSignature(strong))
+  assert.equal(duplicateReviewReason(results[0]),'店舗・金額一致')
+  assert.ok(results.slice(1).every(g=>g.length===2&&duplicateReviewReason(g)==='金額・分類一致（店舗要確認）'))
 })
 
 test('owner and household review share the advisory detector without widening data access',()=>{
@@ -116,4 +130,6 @@ test('owner and household review share the advisory detector without widening da
   assert.match(owner,/computed\(\(\) => findLedgerDuplicateGroups\(rows\.value\)\)/)
   assert.match(member,/\{\{duplicateReviewMerchantLabel\(group\)\}\}/)
   assert.match(owner,/\{\{duplicateReviewMerchantLabel\(group\)\}\}/)
+  assert.match(member,/\{\{duplicateReviewReason\(group\)\}\}/)
+  assert.match(owner,/\{\{duplicateReviewReason\(group\)\}\}/)
 })

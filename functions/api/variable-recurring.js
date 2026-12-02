@@ -85,7 +85,7 @@ export async function handleVariableRecurring(request,db,parts,{scheduledToday}=
     'INSERT OR IGNORE INTO variable_recurring_plans '+
     '(id,name,category,payment_source,start_month,interval_months,budget_jpy,enabled,created_at,updated_at) '+
     'VALUES(?,?,?,?,?,?,?,1,?,?)'
-   ).bind(x.id,x.name.trim(),x.category.trim(),x.paymentSource,
+   ).bind(x.id,x.name.trim(),x.category.trim(),x.paymentSource.trim(),
     x.startMonth,x.intervalMonths,x.budgetJpy??null,now,now).run()
    if(!r.meta?.changes)return fail('すでに登録されている設定です',409)
    return json({ok:true},201)
@@ -109,7 +109,7 @@ export async function handleVariableRecurring(request,db,parts,{scheduledToday}=
    if(paymentError)return fail(paymentError.error,paymentError.status)
    await db.prepare('UPDATE variable_recurring_plans SET name=?,category=?,payment_source=?,'+
     'start_month=?,interval_months=?,budget_jpy=?,enabled=1,updated_at=? WHERE id=?')
-    .bind(x.name.trim(),x.category.trim(),x.paymentSource,x.startMonth,
+    .bind(x.name.trim(),x.category.trim(),x.paymentSource.trim(),x.startMonth,
      x.intervalMonths,x.budgetJpy??null,Date.now(),pid).run()
    return json({ok:true})
   }
@@ -121,7 +121,7 @@ export async function handleVariableRecurring(request,db,parts,{scheduledToday}=
    const old=await db.prepare('SELECT status,source_type FROM variable_recurring_bills WHERE plan_id=? AND period_month=?')
     .bind(pid,x.periodMonth).first()
    if(old?.status==='posted')return fail('記帳済みの請求は変更できません',409)
-   await db.prepare('INSERT INTO variable_recurring_bills '+
+   const saved=await db.prepare('INSERT INTO variable_recurring_bills '+
     '(plan_id,period_month,amount_jpy,bill_date,expense_date,paid_date,service_start,service_end,updated_at) '+
     'VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(plan_id,period_month) DO UPDATE SET '+
     'amount_jpy=excluded.amount_jpy,bill_date=excluded.bill_date,'+
@@ -130,6 +130,7 @@ export async function handleVariableRecurring(request,db,parts,{scheduledToday}=
     "WHERE variable_recurring_bills.status='draft'")
     .bind(pid,x.periodMonth,x.amountJpy,x.billDate||null,x.expenseDate||null,
      x.paidDate||null,x.serviceStart||null,x.serviceEnd||null,Date.now()).run()
+   if(saved.meta?.changes!==1)return fail('請求が記帳済みまたは変更されています。再読み込みしてください',409)
    return json({ok:true,status:'draft'})
   }
   if(method==='POST'&&action==='confirm'&&parts.length===3){
@@ -145,6 +146,13 @@ export async function handleVariableRecurring(request,db,parts,{scheduledToday}=
    if(!p.enabled||!cycle(p.start_month,x.periodMonth,p.interval_months)||
     !Number.isSafeInteger(b.amount_jpy)||b.amount_jpy<1||!date(b.expense_date)||
     b.expense_date>postingToday)return fail('金額・実際の利用日を確認してください',409)
+   const paymentError=await validateRegisteredPaymentSource(db,p.payment_source)
+   if(paymentError)return fail(paymentError.error,409)
+   // A saved draft may outlive card archive/removal. Recheck the registered
+   // source in the INSERT as well, so a concurrent lifecycle change cannot
+   // create an orphaned charge excluded from card balances and alerts.
+   const paymentGuard=['','現金','その他','其他'].includes(p.payment_source)?'':
+    'AND EXISTS(SELECT 1 FROM payment_sources source WHERE source.name=p.payment_source AND source.is_archived=0)'
    // Existing manually entered or document-assistant expenses are authoritative.
    // Never silently double-post the same merchant, payment source and amount.
    const conflict=await db.prepare("SELECT id FROM entries WHERE type='expense' "+
@@ -170,6 +178,7 @@ export async function handleVariableRecurring(request,db,parts,{scheduledToday}=
        AND b.service_start IS ?9 AND b.service_end IS ?10
        AND p.name=?11 AND p.category=?12 AND p.payment_source=?13
        AND b.amount_jpy BETWEEN 1 AND 10000000 AND b.expense_date<=?14
+       ${paymentGuard}
        AND NOT EXISTS (
          SELECT 1 FROM entries e
          WHERE e.type='expense' AND e.merchant=p.name

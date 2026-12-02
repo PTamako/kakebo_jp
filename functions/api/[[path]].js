@@ -5,6 +5,11 @@ async function accountStatsJoin(db){
  return found?"LEFT JOIN family_financial_accounts fa ON fa.account_id=e.family_account_id":
   "LEFT JOIN (SELECT NULL AS account_kind,NULL AS stat_group) fa ON 1=0";
 }
+// Card lifecycle operations also own references from variable bill plans.
+// Older restored databases may not yet contain the additive 0109 tables.
+const hasVariableRecurringPlans=async db=>!!await db.prepare(
+ "SELECT 1 FROM sqlite_master WHERE type='table' AND name='variable_recurring_plans'"
+).first()
 import { isAppliedSbiTransfer, applyDueSbiTransfers } from './investment-transfer.js'
 import { handlePrepaid, validPrepaidTarget, prepaidSchemaReady } from './prepaid-assets.js'
 import { handlePortfolio } from './investment-portfolio.js'
@@ -644,7 +649,13 @@ export async function onRequest({ request, env, params }) {
     if (a === 'backup-snapshot' && m === 'GET') {
       // db.batch() executes all SELECTs inside one D1 transaction, preventing
       // mixed ledger/settings snapshots between requests or devices.
-      const size=await db.prepare('SELECT COUNT(*) AS total FROM entries').first()
+      // Approved card/prepaid cancellations retain zero-value rows as immutable
+      // source evidence. The portable ledger format contains live transactions,
+      // like the normal entries cursor used by large exports; it is not a copy
+      // of the family approval journal. Never delete or restore these markers as
+      // transactions, or relax the positive-amount backup validation.
+      const portableEntries="NOT (amount=0 AND (COALESCE(client_request_id,'') LIKE 'hfcard:%' OR COALESCE(client_request_id,'') LIKE 'hfprepaid:%'))"
+      const size=await db.prepare('SELECT COUNT(*) AS total FROM entries WHERE '+portableEntries).first()
       if(Number(size.total)>10000)return json({error:'大容量のバックアップは段階的に作成してください',code:'snapshot_too_large'},413)
       // Legacy D1 continues to support v3 backups until the explicit
       // additive portfolio migration has been applied. Never auto-create tables.
@@ -653,7 +664,7 @@ export async function onRequest({ request, env, params }) {
       const archiveSchema=await db.prepare("SELECT 1 AS ready FROM sqlite_master WHERE type='table' AND name='trash_items'").first()
       const recurringArchiveReady=!!archiveSchema?.ready
       const statements=[
-        'SELECT * FROM entries ORDER BY id',
+        'SELECT * FROM entries WHERE '+portableEntries+' ORDER BY id',
         recurringArchiveReady
           ? `SELECT id,name,amount,day,category,payment_source,start_month,enabled,posting_mode,auto_from_month,schedule_type,weekday,workday_only,weekdays_json,month_days_json,interval_months FROM recurring_plans p WHERE NOT EXISTS (SELECT 1 FROM trash_items t WHERE t.item_type='recurring_plan' AND t.item_id=p.id) ORDER BY id`
           : 'SELECT id,name,amount,day,category,payment_source,start_month,enabled,posting_mode,auto_from_month,schedule_type,weekday,workday_only,weekdays_json,month_days_json,interval_months FROM recurring_plans ORDER BY id',
@@ -842,6 +853,9 @@ export async function onRequest({ request, env, params }) {
       const current=await db.prepare('SELECT is_archived FROM payment_sources WHERE name=?1').bind(name).first()
       if(!current)return json({error:'カードが見つかりません'},404)
       if(Boolean(current.is_archived)===archived)return json({ok:true,archived,changed:false})
+      const variablePlanGuard=await hasVariableRecurringPlans(db)
+        ? ' AND NOT EXISTS(SELECT 1 FROM variable_recurring_plans WHERE payment_source=?2 AND enabled=1)'
+        : ''
       // Disabled/archived plans keep history; ACTIVE recurring postings must
       // be stopped or reassigned explicitly before archiving the payment card.
       const updated=await db.prepare(`UPDATE payment_sources
@@ -849,7 +863,7 @@ export async function onRequest({ request, env, params }) {
         WHERE name=?2 AND is_archived<>?1 AND
           (?1=0 OR NOT EXISTS(SELECT 1 FROM recurring_plans
             WHERE payment_source=?2 AND enabled=1 AND NOT EXISTS(
-              SELECT 1 FROM trash_items WHERE item_type='recurring_plan' AND item_id=recurring_plans.id)))`)
+              SELECT 1 FROM trash_items WHERE item_type='recurring_plan' AND item_id=recurring_plans.id))${variablePlanGuard})`)
         .bind(archived?1:0,name).run()
       if(!updated.meta?.changes)
         return json({error:'有効な固定費で使用中のためアーカイブできません。先に固定費を停止または変更してください',code:'active_recurring_plan'},409)
@@ -864,6 +878,7 @@ export async function onRequest({ request, env, params }) {
       // Do not remove a card that is still used by an enabled automatic charge.
       const activePlan = await db.prepare('SELECT id FROM recurring_plans WHERE payment_source=?1 AND enabled=1 LIMIT 1').bind(name).first()
       if (activePlan) return json({error:'このカードを利用する固定支出が残っています。先に固定支出の設定を整理してください'},409)
+      const variablePlans=await hasVariableRecurringPlans(db)
       if(await prepaidSchemaReady(db)){
         const card=await db.prepare('SELECT source_type,opening_balance FROM payment_sources WHERE name=?1').bind(name).first()
         if(card?.source_type==='prepaid' && Number(card.opening_balance)>0)
@@ -873,13 +888,23 @@ export async function onRequest({ request, env, params }) {
       const historical=await db.prepare(`SELECT 1 AS linked FROM entries
         WHERE payment_source=?1 OR transfer_target='prepaid:'||?1 OR transfer_target='credit:'||?1
         UNION ALL SELECT 1 FROM card_bills WHERE payment_source=?1
-        UNION ALL SELECT 1 FROM recurring_plans WHERE payment_source=?1 LIMIT 1`).bind(name).first()
+        UNION ALL SELECT 1 FROM recurring_plans WHERE payment_source=?1
+        ${variablePlans?'UNION ALL SELECT 1 FROM variable_recurring_plans WHERE payment_source=?1':''} LIMIT 1`).bind(name).first()
       if(historical)return json({error:'過去の明細・保存済み請求・固定費で使用中のため削除できません。名称変更で履歴を保持してください',code:'payment_source_in_use'},409)
-      await db.batch([
-        db.prepare('DELETE FROM merchant_rules WHERE payment_source=?1 AND category IS NULL').bind(name),
-        db.prepare('UPDATE merchant_rules SET payment_source=NULL WHERE payment_source=?1').bind(name),
-        db.prepare('DELETE FROM payment_sources WHERE name=?1').bind(name)
+      // Recheck references inside every statement: a plan created after the
+      // preflight must preserve both its card and the associated rules.
+      const removable="NOT EXISTS(SELECT 1 FROM entries WHERE payment_source=?1 "+
+        "OR transfer_target='prepaid:'||?1 OR transfer_target='credit:'||?1) "+
+        'AND NOT EXISTS(SELECT 1 FROM card_bills WHERE payment_source=?1) '+
+        'AND NOT EXISTS(SELECT 1 FROM recurring_plans WHERE payment_source=?1) '+
+        (variablePlans?'AND NOT EXISTS(SELECT 1 FROM variable_recurring_plans WHERE payment_source=?1)':'')
+      const removed=await db.batch([
+        db.prepare('DELETE FROM merchant_rules WHERE payment_source=?1 AND category IS NULL AND '+removable).bind(name),
+        db.prepare('UPDATE merchant_rules SET payment_source=NULL WHERE payment_source=?1 AND '+removable).bind(name),
+        db.prepare('DELETE FROM payment_sources WHERE name=?1 AND '+removable).bind(name)
       ])
+      if(!removed.at(-1)?.meta?.changes&&await db.prepare('SELECT 1 FROM payment_sources WHERE name=?1').bind(name).first())
+        return json({error:'固定費または明細で使用中のため削除できません。再読み込みしてください',code:'payment_source_in_use'},409)
       return json({ ok: true })
     }
     if (a === 'merchant-payment-rules' && m === 'PATCH') {
@@ -1013,6 +1038,8 @@ export async function onRequest({ request, env, params }) {
           db.prepare('UPDATE recurring_plans SET payment_source=?1 WHERE payment_source=?2 AND '+guard).bind(...args),
           db.prepare('UPDATE card_bills SET payment_source=?1 WHERE payment_source=?2 AND '+guard).bind(...args)
         )
+        if(await hasVariableRecurringPlans(db))statements.push(db.prepare(
+          'UPDATE variable_recurring_plans SET payment_source=?1 WHERE payment_source=?2 AND '+guard).bind(...args))
       }
       const update=db.prepare("UPDATE payment_sources SET "+
         "name=?1,source_type=?7,stat_group=?8, "+
@@ -1075,9 +1102,11 @@ export async function onRequest({ request, env, params }) {
         db.prepare('UPDATE entries SET transfer_target=?1 WHERE transfer_target=?2 AND EXISTS (SELECT 1 FROM payment_sources WHERE name=?3)').bind('credit:'+newName,'credit:'+oldName,oldName),
         db.prepare('UPDATE recurring_plans SET payment_source=?1 WHERE payment_source=?2 AND '+present).bind(newName,oldName),
         db.prepare('UPDATE card_bills SET payment_source=?1 WHERE payment_source=?2 AND '+present).bind(newName,oldName),
+        ...(await hasVariableRecurringPlans(db)?[db.prepare(
+          'UPDATE variable_recurring_plans SET payment_source=?1 WHERE payment_source=?2 AND '+present).bind(newName,oldName)]:[]),
         db.prepare("UPDATE payment_sources SET name=?1,sort_order=CASE WHEN ?1 IN ('その他','其他') THEN 99999 WHEN ?2 IN ('その他','其他') THEN (SELECT COALESCE(MAX(sort_order),-1)+1 FROM payment_sources WHERE name NOT IN ('その他','其他') AND sort_order<99999) ELSE sort_order END WHERE name=?2").bind(newName,oldName)
       ])
-      if (!result[6]?.meta?.changes) return json({error:'元のカードが見つかりません。明細は変更していません',code:'payment_source_not_found'},404)
+      if (!result.at(-1)?.meta?.changes) return json({error:'元のカードが見つかりません。明細は変更していません',code:'payment_source_not_found'},404)
       return json({ ok: true, changes: result[1]?.meta?.changes ?? 0 })
     }
     if (a === 'recurring-post' && m === 'POST') {

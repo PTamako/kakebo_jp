@@ -308,7 +308,7 @@ onBeforeUnmount(()=>{
                     <span>启用提醒</span>
                   </label>
                 </div>
-                <p class="card-editor-hint">按本周期内已记账的信用卡消费累计金额计算，不包含充值、还款等资产转移。</p>
+                <p class="card-editor-hint">按本周期内已记账的信用卡消费累计金额计算，不包含充值、还款等资产转移；不需要的某一档提醒留空即可。</p>
                 <label class="card-editor-field">
                   <span>消费下限（达到后提醒，日元）</span>
                   <input v-model="lowerThreshold" type="number" min="1" max="100000000"

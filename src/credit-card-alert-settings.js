@@ -1,7 +1,15 @@
 // Shared by the editor and the owner-only API so disabled preferences round-trip.
 import {ALERT_PERIOD_TYPES,validAlertDate} from './card-alert-periods.js'
 const cleanText=(s,max)=>typeof s==='string'&&s.length<=max&&!/[\x00-\x1f]/.test(s)
-export const MAX_EXTRA_CARD_ALERT_RULES=9
+// Keep at most ten non-expired rules. Expired custom ranges retain their
+// identity and history in the existing bounded JSON column; no schema rewrite.
+export const MAX_LIVE_CARD_ALERT_RULES=10
+export const MAX_EXTRA_CARD_ALERT_RULES=39
+export const CARD_ALERT_CONFIG_MAX_LENGTH=18000
+export const cardAlertJstDay=()=>new Date(Date.now()+9*3600000).toISOString().slice(0,10)
+export const cardAlertRuleEnded=(rule,day=cardAlertJstDay())=>rule?.periodType==='custom'&&validAlertDate(rule.endDate)&&rule.endDate<day
+export const countLiveCardAlertRules=(value,day=cardAlertJstDay())=>[value,...(Array.isArray(value?.extraRules)?value.extraRules:[])].filter(rule=>!cardAlertRuleEnded(rule,day)).length
+export const canAddCardAlertRule=(value,day=cardAlertJstDay())=>(value?.extraRules?.length||0)<MAX_EXTRA_CARD_ALERT_RULES&&countLiveCardAlertRules(value,day)<MAX_LIVE_CARD_ALERT_RULES
 export const defaultCardAlertPeriodConfig=()=>({periodType:'yearly',startDate:'',endDate:'',ruleName:'',extraRules:[]})
 export function cardAlertPeriodConfig(value={}){
  return {periodType:value.periodType??'yearly',startDate:value.startDate??'',endDate:value.endDate??'',
@@ -53,7 +61,9 @@ export function validCreditCardAlertSettings(value){
  return Array.isArray(rules)&&rules.length<=MAX_EXTRA_CARD_ALERT_RULES&&
   rules.every(rule=>validCreditCardAlertRule(rule)&&typeof rule.ruleId==='string'&&/^[a-f0-9]{32}$/.test(rule.ruleId)&&
    (rule.extraRules===undefined||(Array.isArray(rule.extraRules)&&!rule.extraRules.length)))&&
-  new Set(rules.map(rule=>rule.ruleId)).size===rules.length
+  new Set(rules.map(rule=>rule.ruleId)).size===rules.length&&
+  countLiveCardAlertRules(value)<=MAX_LIVE_CARD_ALERT_RULES&&
+  JSON.stringify(canonicalCardAlertPeriodConfig(value)).length<=CARD_ALERT_CONFIG_MAX_LENGTH
 }
 export function canonicalCardAlertPeriodConfig(value){
  const cfg=cardAlertPeriodConfig(value)

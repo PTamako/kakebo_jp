@@ -1,7 +1,8 @@
 import {cardAlertPeriod} from './card-alert-periods.js'
-export const cardRuleToday=()=>new Date(Date.now()+9*3600000).toISOString().slice(0,10)
+import {cardAlertRuleEnded,cardAlertJstDay} from './credit-card-alert-settings.js'
+export const cardRuleToday=cardAlertJstDay
 export function cardRuleStatus(rule,day=cardRuleToday()){
- if(rule.periodType==='custom'&&rule.endDate&&rule.endDate<day)return 'ended'
+ if(cardAlertRuleEnded(rule,day))return 'ended'
  if(!rule.enabled)return 'paused'
  if(rule.periodType==='custom'&&rule.startDate&&rule.startDate>day)return 'upcoming'
  return 'active'
@@ -22,3 +23,7 @@ export function cardRuleRows(settings,closingDay,day=cardRuleToday()){
 }
 export const cardRuleYen=n=>n==null?'—':'¥'+n.toLocaleString('ja-JP')
 export const cardRulePeriodLabel=period=>period?period.start.replaceAll('-','/')+' ～ '+period.end.replaceAll('-','/'):'期間未設定'
+
+const statusOrder={active:0,upcoming:1,paused:2,ended:3}
+export const sortCardRuleRows=rows=>[...rows].sort((a,b)=>statusOrder[a.status]-statusOrder[b.status]||
+ (a.status==='ended'?(b.period?.end||'').localeCompare(a.period?.end||''):(a.period?.start||'').localeCompare(b.period?.start||''))||a.index-b.index)

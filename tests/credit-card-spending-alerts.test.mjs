@@ -1,5 +1,6 @@
 import test from 'node:test'
-import {cardRuleRows,cardRuleStatus} from '../src/card-alert-rule-view.js'
+import {cardRuleRows,cardRuleStatus,sortCardRuleRows} from '../src/card-alert-rule-view.js'
+import {canAddCardAlertRule,countLiveCardAlertRules} from '../src/credit-card-alert-settings.js'
 import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
 import {DatabaseSync} from 'node:sqlite'
@@ -284,11 +285,11 @@ function editor(initial={}){
  const records=[]
  props.onSave=async value=>{records.push(value)}
  const api=new Function('props','computed','ref','defineEmits','creditCardAlertDefaults','creditCardAlertDraft',
-  'validCreditCardAlertSettings','sameCreditCardAlertSettings','validCreditCardAlertAnchor','validPaymentSourceName','cardRuleRows',
+  'validCreditCardAlertSettings','sameCreditCardAlertSettings','validCreditCardAlertAnchor','validPaymentSourceName','cardRuleRows','canAddCardAlertRule','sortCardRuleRows',
   body+'\n'+save+`\nresetDraft();return {save,alertEnabled,lowerThreshold,upperThreshold,dirty,alertValid,name,
    alertDraft,alertDirty,sourceType,statGroup,periodType,startDate,endDate,extraRules,addAlertRule};`)(props,f=>({get value(){return f()}}),value=>({value}),()=>()=>{},
   creditCardAlertDefaults,creditCardAlertDraft,validCreditCardAlertSettings,sameCreditCardAlertSettings,
-  (month,day)=>!!cardSpendingPeriod('2026-12-02',month,day),validPaymentSourceName,cardRuleRows)
+  (month,day)=>!!cardSpendingPeriod('2026-12-02',month,day),validPaymentSourceName,cardRuleRows,canAddCardAlertRule,sortCardRuleRows)
  return {api,records,props}
 }
 test('actual editor setup: unchanged disabled preferences are clean, off/on round-trips, blank sides remain blank',async()=>{
@@ -370,4 +371,32 @@ test('rule view matches each server period total and archives only after its inc
  assert.deepEqual(rows.map(row=>[row.status,row.amount]),[['ended',18000],['active',null]])
  assert.equal(cardRuleStatus({...first,enabled:false},'2026-12-16'),'ended')
  assert.equal(cardRuleStatus({...first,enabled:false},'2026-12-15'),'paused')
+})
+
+test('expired rules no longer consume live quota; bounded archived rules and stable IDs persist',async t=>{
+ const f=fixture(t)
+ const old=creditCardAlertDraft({enabled:true,lower:'',upper:'44000',month:1,day:1,
+  periodType:'custom',startDate:'2020-01-01',endDate:'2020-01-31',ruleName:'終了済み'})
+ const active=creditCardAlertDraft({enabled:true,lower:'10000',upper:'44000',month:1,day:16,periodType:'monthly'})
+ const rule=(value,n)=>({...value,ruleId:n.toString(16).padStart(32,'0')})
+ const archived=Array.from({length:15},(_,i)=>rule(old,i+1))
+ const live=Array.from({length:9},(_,i)=>rule(active,i+101))
+ const settings={...active,extraRules:[...archived,...live]}
+ assert.equal(countLiveCardAlertRules(settings),10)
+ assert.equal(canAddCardAlertRule(settings),false)
+ assert.equal(validCreditCardAlertSettings(settings),true)
+ assert.equal(validCreditCardAlertSettings({...settings,extraRules:[...settings.extraRules,rule(active,200)]}),false)
+ assert.equal((await f.post(settings)).status,200)
+ const saved=await (await f.get()).json()
+ assert.equal(saved.extraRules.length,24)
+ assert.equal(saved.extraRules[0].ruleId,archived[0].ruleId)
+ const snapshot=await (await f.snapshot({day:'2026-12-03'})).json()
+ assert.equal(snapshot.ok,true)
+ assert.equal(snapshot.items.length,10)
+ assert.ok(snapshot.items.every(item=>item.periodType==='monthly'))
+ const editorState=editor({alertSettings:{...saved,periodTotals:[]}})
+ editorState.api.extraRules.value.pop()
+ assert.equal(canAddCardAlertRule(editorState.api.alertDraft.value),true)
+ editorState.api.addAlertRule()
+ assert.equal(editorState.api.extraRules.value.length,24)
 })

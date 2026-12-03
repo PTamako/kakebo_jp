@@ -161,10 +161,12 @@ export async function privateCreditCardSpendingAlertSnapshot(env,{householdId,ow
    !/^[a-f0-9]{32}$/.test(row.alert_id))return json({error:'invalid_alert_settings'},503)
   for(const rule of rulesFor(settings)){
    if(!rule.enabled)continue
-   if(++ruleCount>100)return json({error:'alert_limit'},409)
    if(!cardAlertPeriod(day,rule,row.closing_day))return json({error:'invalid_alert_settings'},503)
+   const activePeriods=cardAlertSnapshotPeriods(day,rule,row.closing_day)
+   if(!activePeriods.length)continue // archived and future rules do not consume delivery capacity
+   if(++ruleCount>100)return json({error:'alert_limit'},409)
    const alertId=await ruleKey(row.alert_id,rule.ruleId)
-   for(const period of cardAlertSnapshotPeriods(day,rule,row.closing_day))
+   for(const period of activePeriods)
     cards.push({row,rule,period,alertId})
   }
  }

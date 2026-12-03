@@ -400,3 +400,14 @@ test('expired rules no longer consume live quota; bounded archived rules and sta
  editorState.api.addAlertRule()
  assert.equal(editorState.api.extraRules.value.length,24)
 })
+
+test('card editor contains only rule configuration; per-period amounts remain in card usage',()=>{
+ assert.doesNotMatch(sheet,/totalsFor\(|periodTotals|card-rule-list-amount|card-alert-total|利用額の集計/)
+ assert.match(sheet,/終了済み/)
+ assert.match(sheet,/下限 \{\{cardRuleYen\(row\.lower\)\}\}/)
+ const panel=readFileSync(new URL('../src/CardAlertUsagePanel.vue',import.meta.url),'utf8')
+ assert.match(panel,/通知ルール別利用額/)
+ assert.match(panel,/cardRuleYen\(row\.amount\)/)
+ assert.match(panel,/card-rule-meter/)
+ assert.match(panel,/card-rule-usage-archive/)
+})

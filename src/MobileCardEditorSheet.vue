@@ -62,8 +62,6 @@ function removeAlertRule(id){
   editingRuleKey.value=''
  }
 }
-const moneyLabel=n=>new Intl.NumberFormat('ja-JP').format(n)+'円'
-const totalsFor=id=>(props.alertSettings?.periodTotals||[]).filter(row=>row.ruleId===id)
 const todayJst=()=>new Date(Date.now()+9*3600000).toISOString().slice(0,10)
 const isEnded=rule=>rule.periodType==='custom'&&!!rule.endDate&&rule.endDate<todayJst()
 const saving=ref(false),error=ref(''),showDanger=ref(false)
@@ -103,8 +101,8 @@ const alertDraft=computed(()=>creditCardAlertDraft({enabled:alertEnabled.value,l
  upper:upperThreshold.value,month:cycleStartMonth.value,day:cycleStartDay.value,
  periodType:periodType.value,startDate:startDate.value,endDate:endDate.value,ruleName:ruleName.value,
  extraRules:extraRules.value.map(rule=>({ruleId:rule.ruleId,...creditCardAlertDraft(rule)}))}))
-const ruleRows=computed(()=>cardRuleRows({...alertDraft.value,
- periodTotals:!alertDirty.value&&!detailsDirty.value?props.alertSettings?.periodTotals||[]:[]},closingDay.value))
+// The editor manages configuration only. Actual totals belong in Card Usage.
+const ruleRows=computed(()=>cardRuleRows(alertDraft.value,closingDay.value))
 const liveRuleRows=computed(()=>sortCardRuleRows(ruleRows.value.filter(row=>row.status!=='ended')))
 const archivedRuleRows=computed(()=>sortCardRuleRows(ruleRows.value.filter(row=>row.status==='ended')))
 const canAddRule=computed(()=>canAddCardAlertRule(alertDraft.value))
@@ -344,7 +342,6 @@ onBeforeUnmount(()=>{
                       <span class="card-rule-list-title"><strong>{{row.name}}</strong><small>{{CARD_RULE_STATUS_LABELS[row.status]}}</small><span aria-hidden="true">›</span></span>
                       <small>{{cardRulePeriodLabel(row.period)}}</small>
                       <small>下限 {{cardRuleYen(row.lower)}} · 上限 {{cardRuleYen(row.upper)}}</small>
-                      <span v-if="row.amount!==null" class="card-rule-list-amount">利用額 {{cardRuleYen(row.amount)}}</span>
                     </button>
                   </div>
                   <details v-if="archivedRuleRows.length" class="card-alert-history">
@@ -353,7 +350,7 @@ onBeforeUnmount(()=>{
                       <button type="button" class="card-rule-list-button" :aria-label="'通知ルール '+(row.index+1)+' を編集'" :disabled="saving||busy" @click="editingRuleKey=row.key">
                         <span class="card-rule-list-title"><strong>{{row.name}}</strong><span aria-hidden="true">›</span></span>
                         <small>{{cardRulePeriodLabel(row.period)}}</small>
-                        <span class="card-rule-list-amount">利用額 {{cardRuleYen(row.amount)}}</span>
+                        <small>下限 {{cardRuleYen(row.lower)}} · 上限 {{cardRuleYen(row.upper)}}</small>
                       </button>
                       <button type="button" class="card-rule-copy" :disabled="saving||busy||!canAddRule" @click="copyAlertRule(row)">コピー</button>
                     </div>
@@ -397,12 +394,6 @@ onBeforeUnmount(()=>{
                   </template>
                   <small>{{cycleRangeLabel}}<template v-if="isEnded(alertDraft)"> ・ 終了済み</template></small>
                 </div>
-                <details v-if="totalsFor(null).length&&!alertDirty" class="card-alert-history">
-                  <summary>利用額の集計</summary>
-                  <div v-for="row in totalsFor(null)" :key="row.start" class="card-alert-total">
-                    <span>{{row.start}} ～ {{row.end}}</span><strong>{{moneyLabel(row.amount)}}</strong>
-                  </div>
-                </details>
                 </template>
                 <article v-for="rule in editingExtra" :key="rule.ruleId" class="card-alert-extra">
                   <div class="card-alert-heading">
@@ -425,12 +416,6 @@ onBeforeUnmount(()=>{
                     <label class="card-editor-field"><span>終了日</span><input v-model="rule.endDate" type="date" :min="rule.startDate||undefined" :disabled="saving||busy" /></label>
                     <small v-if="isEnded(rule)" class="card-editor-hint">終了済み</small>
                   </template>
-                  <details v-if="totalsFor(rule.ruleId).length&&!alertDirty" class="card-alert-history">
-                    <summary>利用額の集計</summary>
-                    <div v-for="row in totalsFor(rule.ruleId)" :key="row.start" class="card-alert-total">
-                      <span>{{row.start}} ～ {{row.end}}</span><strong>{{moneyLabel(row.amount)}}</strong>
-                    </div>
-                  </details>
                 </article>
                 <button type="button" v-if="!editingRuleKey" class="card-alert-add" :disabled="saving||busy||!canAddRule" @click="addAlertRule">＋ 通知ルールを追加</button>
                 <p v-if="!alertValid" role="alert" class="card-editor-error">金額・集計期間を確認してください。下限は上限より小さく、開始日は終了日以前にしてください。</p>
@@ -530,15 +515,12 @@ onBeforeUnmount(()=>{
 .card-rule-list-title strong{flex:1;min-width:0;overflow-wrap:anywhere;font-size:13px}
 .card-rule-list-button small{color:var(--muted);font-size:11px;overflow-wrap:anywhere}
 .card-rule-list-title small{flex:none}
-.card-rule-list-amount{font-size:13px;font-weight:700}
 .card-alert-history .card-rule-list-item{margin-bottom:7px}
 .card-alert-extra{display:grid;grid-template-columns:minmax(0,1fr);gap:10px;border-top:1px solid var(--line,#e2e5ea);padding-top:12px;min-width:0}
 .card-alert-add,.card-alert-remove{min-height:44px;border:1px solid var(--line,#e2e5ea);border-radius:10px;background:var(--card,#fff);color:var(--blue-dark,#526c99);font:inherit;font-weight:700;padding:8px 12px}
 .card-alert-remove{font-size:12px;color:#b6294b}
 .card-alert-history{font-size:13px;color:var(--muted,#73808b)}
 .card-alert-history summary{min-height:44px;display:flex;align-items:center;cursor:pointer}
-.card-alert-total{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:4px 8px;padding:6px 0;font-size:12px}
-.card-alert-total strong{color:var(--ink,#242830)}
 .card-alert-heading{display:flex;flex-wrap:wrap;min-width:0;align-items:center;justify-content:space-between;gap:6px;color:var(--ink,#242830);font-size:14px}
 .card-alert-toggle{display:flex;align-items:center;gap:7px;min-height:40px;font-size:12px}
 .card-alert-toggle input{width:19px;height:19px;accent-color:var(--blue,#d05a81)}

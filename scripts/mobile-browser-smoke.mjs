@@ -467,6 +467,28 @@ try{
       savedRuleSettings.extraRules.push(archivedRule)
       savedRuleSettings.periodTotals=[{ruleId:null,start:firstStart,end:firstEnd,amount:18000},
         {ruleId:archivedRule.ruleId,start:oldStart,end:oldEnd,amount:32000}]
+      // The editor is configuration-only, even when the API returns totals
+      // for both current and archived rules.
+      await page.getByRole('button',{name:'カードを編集'}).click()
+      await alertPanel.getByRole('button',{name:'通知ルール 1 を編集',exact:true}).waitFor()
+      const archivedEditor=alertPanel.locator('.card-alert-history')
+      assert.equal(await archivedEditor.evaluate(el=>el.open),false)
+      await archivedEditor.locator('summary').click()
+      await archivedEditor.getByText('終了テスト',{exact:true}).waitFor()
+      const assertNoUsageInEditor=async()=>{
+        const text=await alertPanel.textContent()
+        assert.ok(!/¥18,000|¥32,000|利用額の集計/.test(text),'Rule totals must only appear in Card Usage')
+        assert.equal(await alertPanel.locator('.card-rule-list-amount,.card-alert-total').count(),0)
+      }
+      await assertNoUsageInEditor()
+      await openPrimary()
+      await assertNoUsageInEditor()
+      await alertPanel.getByRole('button',{name:'一覧に戻る'}).click()
+      await alertPanel.locator('.card-alert-history summary').click()
+      await alertPanel.getByRole('button',{name:'通知ルール 3 を編集',exact:true}).click()
+      await assertNoUsageInEditor()
+      await cardEditor.getByRole('button',{name:'閉じる'}).click()
+      await cardEditor.waitFor({state:'hidden'})
       const usage=page.locator('.card-billing-panel')
       await usage.locator('.card-usage-summary-card .mobile-choice-trigger').click()
       const usagePicker=page.getByRole('dialog',{name:'カード名'})

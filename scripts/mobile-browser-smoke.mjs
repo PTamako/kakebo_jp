@@ -511,6 +511,20 @@ try{
       assert.equal(await rulesSheet.locator('.recurring-sheet-title p').textContent(),'通知テストカード修正')
       const ruleUsage=rulesSheet.locator('.card-rule-usage')
       await ruleUsage.getByText('¥18,000',{exact:true}).waitFor()
+      // The enclosing bottom sheet already separates its header from the
+      // body. The rule list must not add a second line or top spacer.
+      const separator=await ruleUsage.evaluate(el=>{
+        const style=getComputedStyle(el)
+        const heading=el.closest('.recurring-sheet-panel').querySelector('.recurring-sheet-heading')
+        const first=el.querySelector('.card-rule-usage-row')
+        return {headerBorder:parseFloat(getComputedStyle(heading).borderBottomWidth),
+          listBorder:parseFloat(style.borderTopWidth),listPadding:parseFloat(style.paddingTop),
+          firstRowOffset:first.getBoundingClientRect().top-el.getBoundingClientRect().top}
+      })
+      assert.equal(separator.headerBorder,1,'Keep the original bottom-sheet header divider')
+      assert.equal(separator.listBorder,0,'Rule list must not add a duplicate divider')
+      assert.equal(separator.listPadding,0,'Rule list must not add duplicate top padding')
+      assert.ok(Math.abs(separator.firstRowOffset)<1,'Rule list starts at its normal content boundary')
       assert.ok((await ruleUsage.textContent()).includes('開始前'))
       const archived=ruleUsage.locator('.card-rule-usage-archive')
       assert.equal(await archived.evaluate(el=>el.open),false)

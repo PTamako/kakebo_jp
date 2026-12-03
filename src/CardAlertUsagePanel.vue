@@ -61,7 +61,7 @@ const archived=computed(()=>sortCardRuleRows(rows.value.filter(row=>row.status==
  </section>
 </template>
 <style scoped>
-.card-rule-usage{display:grid;grid-template-columns:minmax(0,1fr);min-width:0;gap:8px;padding:12px 0 0;border-top:1px solid var(--line);color:var(--ink);font-size:13px}
+.card-rule-usage{display:grid;grid-template-columns:minmax(0,1fr);min-width:0;gap:8px;color:var(--ink);font-size:13px}
 .card-rule-usage-row{display:grid;grid-template-columns:minmax(0,1fr);gap:5px;min-width:0;border:1px solid var(--line);background:var(--paper);border-radius:11px;padding:10px}
 .card-rule-usage-top{display:flex;align-items:baseline;justify-content:space-between;gap:6px;min-width:0;flex-wrap:wrap}
 .card-rule-usage-top strong{overflow-wrap:anywhere;min-width:0}

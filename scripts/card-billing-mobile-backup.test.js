@@ -60,3 +60,14 @@ test('card usage opens independent monthly and rule bottom sheets from two compa
  assert.doesNotMatch(source,/ruleUsageCard=ref/)
  assert.match(source,/function closeCardUsage\(\)\{cardUsageSheet.value=''\}/)
 })
+
+test('rule usage sheet has only the existing header divider',()=>{
+ const panel=readFileSync(new URL('../src/CardAlertUsagePanel.vue',import.meta.url),'utf8')
+ const sheet=readFileSync(new URL('../src/RecurringFormSheet.vue',import.meta.url),'utf8')
+ const listStyle=panel.match(/\.card-rule-usage\{([^}]+)\}/)?.[1]
+ assert.ok(listStyle)
+ assert.doesNotMatch(listStyle,/(?:^|;)border(?:-top)?:/)
+ assert.doesNotMatch(listStyle,/(?:^|;)padding(?:-top)?:/)
+ assert.match(sheet,/\.recurring-sheet-heading\{[^}]*border-bottom:1px solid var\(--line\)/)
+ assert.match(panel,/\.card-rule-usage-row\{[^}]*border:1px solid var\(--line\)/)
+})

@@ -285,7 +285,7 @@ function editor(initial={}){
  const api=new Function('props','computed','ref','defineEmits','creditCardAlertDefaults','creditCardAlertDraft',
   'validCreditCardAlertSettings','sameCreditCardAlertSettings','validCreditCardAlertAnchor','validPaymentSourceName',
   body+'\n'+save+`\nresetDraft();return {save,alertEnabled,lowerThreshold,upperThreshold,dirty,alertValid,name,
-   alertDraft,alertDirty,sourceType,statGroup};`)(props,f=>({get value(){return f()}}),value=>({value}),()=>()=>{},
+   alertDraft,alertDirty,sourceType,statGroup,periodType,startDate,endDate,extraRules,addAlertRule};`)(props,f=>({get value(){return f()}}),value=>({value}),()=>()=>{},
   creditCardAlertDefaults,creditCardAlertDraft,validCreditCardAlertSettings,sameCreditCardAlertSettings,
   (month,day)=>!!cardSpendingPeriod('2026-12-02',month,day),validPaymentSourceName)
  return {api,records,props}
@@ -341,4 +341,19 @@ test('custom and billing rules use independent inclusive totals and retain stabl
  assert.equal(first.items.find(x=>x.periodType==='custom').alertId,nextDay.items.find(x=>x.periodType==='custom').alertId)
  assert.equal((await (await f.snapshot({day:'2026-12-23'})).json()).items.some(x=>x.periodType==='custom'),false)
  assert.equal((await f.post({...multiple,extraRules:[multiple.extraRules[0],multiple.extraRules[0]]},1)).status,400)
+})
+
+test('editor saves custom dates and independent extra rules without modifying existing card metadata',async()=>{
+ const {api,records}=editor()
+ api.alertEnabled.value=true
+ api.periodType.value='custom';api.startDate.value='2026-11-16';api.endDate.value='2026-12-15'
+ api.lowerThreshold.value='';api.upperThreshold.value='44500'
+ api.addAlertRule()
+ const rule=api.extraRules.value[0];rule.periodType='billing';rule.lower='100000'
+ assert.equal(api.alertValid.value,true)
+ await api.save()
+ assert.equal(records.length,1)
+ assert.equal(records[0].detailsChanged,false)
+ assert.equal(records[0].alertSettings.periodType,'custom')
+ assert.equal(records[0].alertSettings.extraRules[0].periodType,'billing')
 })

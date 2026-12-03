@@ -169,7 +169,7 @@ export async function privateCreditCardSpendingAlertSnapshot(env,{householdId,ow
   }
  }
  if(!cards.length)return json({ok:true,householdId,ownerUserId,day,items:[]})
- const periods=cards.map(({row,period})=>({parentId:row.alert_id,version:row.version,start:period.start,end:period.end}))
+ const periods=cards.map(({row,period})=>({parentId:row.alert_id,version:row.version,start:period.start,end:period.end,closingDay:row.closing_day??null}))
  const totals=(await db.prepare(`SELECT CAST(j.key AS INTEGER) AS idx,COALESCE(SUM(e.amount),0) AS amount
   FROM json_each(?1) j JOIN credit_card_spending_alert_settings s
    ON s.alert_id=json_extract(j.value,'$.parentId') AND s.version=json_extract(j.value,'$.version')
@@ -178,7 +178,7 @@ export async function privateCreditCardSpendingAlertSnapshot(env,{householdId,ow
    AND l.role='owner' AND l.state='active'
   LEFT JOIN entries e ON e.payment_source=p.name AND e.type='expense' AND e.amount>0
    AND e.date>=json_extract(j.value,'$.start') AND e.date<=MIN(?4,json_extract(j.value,'$.end'))
-  WHERE s.household_id=?2 AND s.owner_user_id=?3 AND ${cardOwned}
+  WHERE s.household_id=?2 AND s.owner_user_id=?3 AND p.closing_day IS json_extract(j.value,'$.closingDay') AND ${cardOwned}
   GROUP BY j.key`).bind(JSON.stringify(periods),householdId,ownerUserId,day).all()).results||[]
  const amounts=new Map(totals.map(row=>[Number(row.idx),Number(row.amount)]))
  const items=[]

@@ -30,6 +30,34 @@ const name=ref(''),sourceType=ref('standard'),statGroup=ref('card'),closingDay=r
 const original=ref(null),sharedUsers=ref([])
 const alertEnabled=ref(false),lowerThreshold=ref('100000'),upperThreshold=ref('300000')
 const cycleStartMonth=ref(10),cycleStartDay=ref(11)
+const periodType=ref('yearly'),startDate=ref(''),endDate=ref(''),ruleName=ref(''),extraRules=ref([])
+const periodOptions=[{value:'monthly',label:'毎月'},{value:'yearly',label:'毎年'},
+ {value:'custom',label:'期間指定'},{value:'billing',label:'カード締め日基準'}]
+const toExtraDraft=rule=>({ruleId:rule.ruleId,enabled:!!rule.enabled,ruleName:rule.ruleName||'',
+ lower:rule.lowerEnabled?String(rule.lowerThresholdJpy):'',upper:rule.upperEnabled?String(rule.upperThresholdJpy):'',
+ month:rule.cycleStartMonth??1,day:rule.cycleStartDay??1,periodType:rule.periodType||'yearly',
+ startDate:rule.startDate||'',endDate:rule.endDate||''})
+function resetAlertDraft(alerts){
+ alertEnabled.value=!!alerts.enabled
+ lowerThreshold.value=alerts.lowerEnabled?String(alerts.lowerThresholdJpy):''
+ upperThreshold.value=alerts.upperEnabled?String(alerts.upperThresholdJpy):''
+ cycleStartMonth.value=Number(alerts.cycleStartMonth??10)
+ cycleStartDay.value=Number(alerts.cycleStartDay??11)
+ periodType.value=alerts.periodType||'yearly';startDate.value=alerts.startDate||'';endDate.value=alerts.endDate||''
+ ruleName.value=alerts.ruleName||'';extraRules.value=(alerts.extraRules||[]).map(toExtraDraft)
+}
+function addAlertRule(){
+ if(extraRules.value.length>=9)return
+ extraRules.value.push({ruleId:crypto.randomUUID().replaceAll('-',''),enabled:true,ruleName:'',
+  lower:'',upper:'',month:1,day:1,periodType:'custom',startDate:'',endDate:''})
+}
+function removeAlertRule(id){
+ if(window.confirm('この通知ルールを削除しますか？'))extraRules.value=extraRules.value.filter(rule=>rule.ruleId!==id)
+}
+const moneyLabel=n=>new Intl.NumberFormat('ja-JP').format(n)+'円'
+const totalsFor=id=>(props.alertSettings?.periodTotals||[]).filter(row=>row.ruleId===id)
+const todayJst=()=>new Date(Date.now()+9*3600000).toISOString().slice(0,10)
+const isEnded=rule=>rule.periodType==='custom'&&!!rule.endDate&&rule.endDate<todayJst()
 const saving=ref(false),error=ref(''),showDanger=ref(false)
 const shell=ref(null),closeButton=ref(null),lastTrigger=ref(null)
 const theme=ref({}),keyboardInset=ref(0),screenHeight=ref(null)
@@ -64,11 +92,16 @@ const detailsDirty=computed(()=>{
 const alertsAvailable=computed(()=>isEdit.value&&!isSpecial.value&&sourceType.value==='standard'&&
  statGroup.value==='card'&&props.alertSettings?.name===props.cardName&&!props.alertLoading&&!props.alertError)
 const alertDraft=computed(()=>creditCardAlertDraft({enabled:alertEnabled.value,lower:lowerThreshold.value,
- upper:upperThreshold.value,month:cycleStartMonth.value,day:cycleStartDay.value}))
+ upper:upperThreshold.value,month:cycleStartMonth.value,day:cycleStartDay.value,
+ periodType:periodType.value,startDate:startDate.value,endDate:endDate.value,ruleName:ruleName.value,
+ extraRules:extraRules.value.map(rule=>({ruleId:rule.ruleId,...creditCardAlertDraft(rule)}))}))
 const alertValid=computed(()=>!alertsAvailable.value||validCreditCardAlertSettings(alertDraft.value))
 const alertDirty=computed(()=>alertsAvailable.value&&!sameCreditCardAlertSettings(props.alertSettings,alertDraft.value))
 const cycleRangeLabel=computed(()=>{
  const m=Number(cycleStartMonth.value),d=Number(cycleStartDay.value)
+ if(periodType.value==='billing')return '締め日の翌日から翌月の締め日まで（自動更新）'
+ if(periodType.value==='monthly')return '毎月 '+d+' 日開始（自動更新）'
+ if(periodType.value==='custom')return '終了日まで集計（自動更新なし）'
  if(!validCreditCardAlertAnchor(m,d))return ''
  return '毎年 '+m+'/'+d+' 開始、翌年の開始日の前日まで'+(m===2&&d===29?'（平年は2/28開始）':'')
 })
@@ -89,11 +122,7 @@ function resetDraft(){
     statGroup.value=card.stat_group||'card'
     closingDay.value=props.closingDay||'末日'
     const alerts=props.alertSettings||creditCardAlertDefaults()
-    alertEnabled.value=!!alerts.enabled
-    lowerThreshold.value=alerts.lowerEnabled?String(alerts.lowerThresholdJpy):''
-    upperThreshold.value=alerts.upperEnabled?String(alerts.upperThresholdJpy):''
-    cycleStartMonth.value=Number(alerts.cycleStartMonth??10)
-    cycleStartDay.value=Number(alerts.cycleStartDay??11)
+    resetAlertDraft(alerts)
     original.value={
       name:props.cardName,sourceType:sourceType.value,statGroup:statGroup.value,
       closingDay:card.closing_day===null||card.closing_day===undefined?null:Number(card.closing_day),
@@ -101,8 +130,7 @@ function resetDraft(){
     }
   }else{
     name.value='';sourceType.value=props.defaultSourceType==='prepaid'?'prepaid':'standard';statGroup.value='card'
-    closingDay.value='末日';alertEnabled.value=false;lowerThreshold.value='100000';upperThreshold.value='300000'
-    cycleStartMonth.value=10;cycleStartDay.value=11;original.value=null
+    closingDay.value='末日';resetAlertDraft(creditCardAlertDefaults());original.value=null
   }
 }
 function syncViewport(){
@@ -118,7 +146,7 @@ function onKeyDown(event){
 }
 function trapFocus(event){
   if(event.key!=='Tab'||document.querySelector('.mobile-choice-backdrop'))return
-  const controls=[...(shell.value?.querySelectorAll('button:not(:disabled),input:not(:disabled)')||[])]
+  const controls=[...(shell.value?.querySelectorAll('button:not(:disabled),input:not(:disabled),select:not(:disabled),summary')||[])]
     .filter(el=>el.getClientRects().length)
   const first=controls[0],last=controls.at(-1)
   if(!first||!last)return
@@ -191,6 +219,10 @@ watch(()=>[props.mode,props.cardName],([mode],[previous])=>{
   if(mode!==previous)lastTrigger.value=document.activeElement
   resetDraft()
 },{flush:'sync'})
+watch(()=>props.alertSettings,(next,previous)=>{
+ if(opened.value&&isEdit.value&&!saving.value&&next?.name===props.cardName&&
+  (!previous||previous.name!==next.name))resetAlertDraft(next)
+})
 watch(opened,open=>{
   if(open){
     previousOverflow=document.body.style.overflow
@@ -287,6 +319,10 @@ onBeforeUnmount(()=>{
                   </label>
                 </div>
                 <label class="card-editor-field">
+                  <span>ルール名（任意）</span>
+                  <input v-model="ruleName" maxlength="60" placeholder="例：キャンペーン" :disabled="saving||busy" />
+                </label>
+                <label class="card-editor-field">
                   <span>下限（下回ると通知・円）</span>
                   <input v-model="lowerThreshold" type="number" min="1" max="100000000"
                     inputmode="numeric" :disabled="saving||busy||alertLoading||!alertEnabled"
@@ -298,19 +334,60 @@ onBeforeUnmount(()=>{
                     inputmode="numeric" :disabled="saving||busy||alertLoading||!alertEnabled"
                     placeholder="例：300000" />
                 </label>
+                <label class="card-editor-field">
+                  <span>集計期間</span>
+                  <select v-model="periodType" :disabled="saving||busy">
+                    <option v-for="option in periodOptions" :key="option.value" :value="option.value">{{option.label}}</option>
+                  </select>
+                </label>
                 <div class="card-alert-cycle">
-                  <span>年間の集計期間</span>
-                  <div class="card-alert-cycle-inputs">
-                    <label>開始月 <input v-model.number="cycleStartMonth" type="number" min="1" max="12"
-                      :disabled="saving||busy||alertLoading||!alertEnabled" /></label>
-                    <label>開始日 <input v-model.number="cycleStartDay" type="number" min="1" max="31"
-                      :disabled="saving||busy||alertLoading||!alertEnabled" /></label>
+                  <div v-if="periodType==='yearly'||periodType==='monthly'" class="card-alert-cycle-inputs">
+                    <label v-if="periodType==='yearly'">開始月 <input v-model.number="cycleStartMonth" type="number" min="1" max="12" :disabled="saving||busy" /></label>
+                    <label>開始日 <input v-model.number="cycleStartDay" type="number" min="1" max="31" :disabled="saving||busy" /></label>
                   </div>
-                  <small>{{cycleRangeLabel}}（毎年自動更新）</small>
+                  <template v-if="periodType==='custom'">
+                    <label class="card-editor-field"><span>開始日</span><input v-model="startDate" type="date" :disabled="saving||busy" /></label>
+                    <label class="card-editor-field"><span>終了日</span><input v-model="endDate" type="date" :min="startDate||undefined" :disabled="saving||busy" /></label>
+                  </template>
+                  <small>{{cycleRangeLabel}}<template v-if="isEnded(alertDraft)"> ・ 終了済み</template></small>
                 </div>
-                <p v-if="alertEnabled&&!alertValid" role="alert" class="card-editor-error">
-                  1〜100,000,000円の整数を少なくとも一方に入力してください。下限は上限より小さく、開始日は有効な日付にしてください。
-                </p>
+                <details v-if="totalsFor(null).length&&!alertDirty" class="card-alert-history">
+                  <summary>利用額の集計</summary>
+                  <div v-for="row in totalsFor(null)" :key="row.start" class="card-alert-total">
+                    <span>{{row.start}} ～ {{row.end}}</span><strong>{{moneyLabel(row.amount)}}</strong>
+                  </div>
+                </details>
+                <article v-for="(rule,index) in extraRules" :key="rule.ruleId" class="card-alert-extra">
+                  <div class="card-alert-heading">
+                    <strong>通知ルール {{index+2}}</strong>
+                    <button type="button" class="card-alert-remove" :disabled="saving||busy" @click="removeAlertRule(rule.ruleId)">削除</button>
+                  </div>
+                  <label class="card-alert-toggle"><input v-model="rule.enabled" type="checkbox" :disabled="saving||busy" />通知を有効にする</label>
+                  <label class="card-editor-field"><span>ルール名（任意）</span><input v-model="rule.ruleName" maxlength="60" :disabled="saving||busy" /></label>
+                  <label class="card-editor-field"><span>下限（下回ると通知・円）</span><input v-model="rule.lower" type="number" min="1" max="100000000" inputmode="numeric" :disabled="saving||busy||!rule.enabled" /></label>
+                  <label class="card-editor-field"><span>上限（超えると通知・円）</span><input v-model="rule.upper" type="number" min="1" max="100000000" inputmode="numeric" :disabled="saving||busy||!rule.enabled" /></label>
+                  <label class="card-editor-field"><span>集計期間</span>
+                    <select v-model="rule.periodType" :disabled="saving||busy"><option v-for="option in periodOptions" :key="option.value" :value="option.value">{{option.label}}</option></select>
+                  </label>
+                  <div v-if="rule.periodType==='yearly'||rule.periodType==='monthly'" class="card-alert-cycle-inputs">
+                    <label v-if="rule.periodType==='yearly'">開始月 <input v-model.number="rule.month" type="number" min="1" max="12" :disabled="saving||busy" /></label>
+                    <label>開始日 <input v-model.number="rule.day" type="number" min="1" max="31" :disabled="saving||busy" /></label>
+                  </div>
+                  <template v-if="rule.periodType==='custom'">
+                    <label class="card-editor-field"><span>開始日</span><input v-model="rule.startDate" type="date" :disabled="saving||busy" /></label>
+                    <label class="card-editor-field"><span>終了日</span><input v-model="rule.endDate" type="date" :min="rule.startDate||undefined" :disabled="saving||busy" /></label>
+                    <small v-if="isEnded(rule)" class="card-editor-hint">終了済み</small>
+                  </template>
+                  <details v-if="totalsFor(rule.ruleId).length&&!alertDirty" class="card-alert-history">
+                    <summary>利用額の集計</summary>
+                    <div v-for="row in totalsFor(rule.ruleId)" :key="row.start" class="card-alert-total">
+                      <span>{{row.start}} ～ {{row.end}}</span><strong>{{moneyLabel(row.amount)}}</strong>
+                    </div>
+                  </details>
+                </article>
+                <button type="button" class="card-alert-add" :disabled="saving||busy||extraRules.length>=9" @click="addAlertRule">＋ 通知ルールを追加</button>
+                <p v-if="!alertValid" role="alert" class="card-editor-error">金額・集計期間を確認してください。下限は上限より小さく、開始日は終了日以前にしてください。</p>
+                <small class="card-editor-hint">下限は期間終了後、上限は超過時に通知します。</small>
               </section>
               <p v-if="error" class="card-editor-error" role="alert">{{error}}</p>
               <details v-if="isEdit&&cardName!=='現金'" class="card-editor-danger">
@@ -345,10 +422,17 @@ onBeforeUnmount(()=>{
 .card-editor-form{display:flex;flex-direction:column;min-height:0;overflow:hidden;flex:1}
 .card-editor-body{display:grid;align-content:start;gap:15px;min-height:0;overflow-y:auto;overscroll-behavior:contain;-webkit-overflow-scrolling:touch;padding:0 16px 16px}
 .card-editor-field{display:grid;gap:7px;min-width:0;color:var(--muted,#73808b);font-size:13px;font-weight:750}
-.card-editor-field>input{box-sizing:border-box;display:block;width:100%;min-width:0;min-height:48px;border:1px solid var(--line,#e1e5ec);border-radius:11px;background:var(--card,#fff);color:var(--ink,#25303a);padding:10px 12px;font:inherit;font-size:16px;font-weight:500;outline-offset:1px}
+.card-editor-field>input,.card-editor-field>select{box-sizing:border-box;display:block;width:100%;min-width:0;min-height:48px;border:1px solid var(--line,#e1e5ec);border-radius:11px;background:var(--card,#fff);color:var(--ink,#25303a);padding:10px 12px;font:inherit;font-size:16px;font-weight:500;outline-offset:1px}
 .card-editor-field :deep(.mobile-choice-trigger){background:var(--card,#fff);min-height:48px}
 .card-editor-hint{font-size:12px;line-height:1.5;color:var(--muted,#78818a);margin:0}
 .card-spending-alert-settings{display:grid;gap:12px;padding:13px;border:1px solid var(--line,#e2e5ea);border-radius:13px;background:var(--paper,#fafbfc)}
+.card-alert-extra{display:grid;gap:10px;border-top:1px solid var(--line,#e2e5ea);padding-top:12px;min-width:0}
+.card-alert-add,.card-alert-remove{min-height:44px;border:1px solid var(--line,#e2e5ea);border-radius:10px;background:var(--card,#fff);color:var(--blue-dark,#526c99);font:inherit;font-weight:700;padding:8px 12px}
+.card-alert-remove{font-size:12px;color:#b6294b}
+.card-alert-history{font-size:13px;color:var(--muted,#73808b)}
+.card-alert-history summary{min-height:44px;display:flex;align-items:center;cursor:pointer}
+.card-alert-total{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:4px 8px;padding:6px 0;font-size:12px}
+.card-alert-total strong{color:var(--ink,#242830)}
 .card-alert-heading{display:flex;align-items:center;justify-content:space-between;gap:10px;color:var(--ink,#242830);font-size:14px}
 .card-alert-toggle{display:flex;align-items:center;gap:7px;min-height:40px;font-size:12px}
 .card-alert-toggle input{width:19px;height:19px;accent-color:var(--blue,#d05a81)}

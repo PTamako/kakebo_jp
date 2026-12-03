@@ -458,7 +458,7 @@ try{
       assert.equal(await cardEditor.locator('.card-alert-cycle input[type=date]').first().inputValue(),firstStart)
       await alertPanel.getByRole('button',{name:'一覧に戻る'}).click()
       await alertPanel.getByRole('button',{name:'通知ルール 2 を編集',exact:true}).click()
-      assert.equal(await cardEditor.locator('.card-alert-extra input[type=date]').last().inputValue(),nextEnd)
+      assert.equal(await cardEditor.locator('.card-alert-cycle input[type=date]').last().inputValue(),nextEnd)
       await cardEditor.getByRole('button',{name:'閉じる'}).click()
       await cardEditor.waitFor({state:'hidden'})
       alertStage='selected card shows independent live and archived rule totals'

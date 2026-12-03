@@ -48,7 +48,11 @@ test('card management, billing, and recurring category can return to initial lab
   assert.match(cardPanel, /<CardManagementControls :model-value="selected"/)
   assert.match(controls, /<MobileChoiceSheet[\s\S]*?支払方法・カードを選択/)
   assert.match(finance, /<CardUsageSummaryFields :card="bill\.name" :month="bill\.month"/)
-  assert.match(finance, /:card-options="\[\{value:'',label:'カードを選択'\}/)
+  assert.match(finance, /const cardUsageOptions=computed\(\(\)=>\[\{value:'',label:'カードを選択'\}/)
+  assert.match(finance, /<MobileChoiceSheet :model-value="bill\.name" label="カード名" :options="cardUsageOptions"/)
+  assert.match(finance, /@update:model-value="bill\.name=\$event"/)
+  assert.match(finance, /:disabled="!monthlyUsageReady"/)
+  assert.match(finance, /:disabled="!ruleUsageReady"/)
   assert.match(read('src/CardUsageSummaryFields.vue'), /<MobileChoiceSheet :model-value="card" label="カード名" :options="cardOptions"/)
   assert.match(finance, /<MobileChoiceSheet v-model="model\.category"[^>]*選択してください/)
   // Other optional selectors must remain resettable too.

@@ -5,6 +5,7 @@ import MobileChoiceSheet from './MobileChoiceSheet.vue'
 // its authenticated card choices, month, and computed utilization value.
 defineProps({
  card:{type:String,default:''},
+ showCard:{type:Boolean,default:true},
  month:{type:String,default:''},
  amount:{type:String,default:'—'},
  cardOptions:{type:Array,default:()=>[]}
@@ -14,7 +15,7 @@ const emit=defineEmits(['update:card','update:month'])
 
 <template>
  <div class="finance-inputs card-billing-fields card-usage-summary" role="group" aria-label="カード別利用額の確認">
-  <label class="card-usage-summary-field card-usage-summary-card">
+  <label v-if="showCard" class="card-usage-summary-field card-usage-summary-card">
    <span>カード</span>
    <MobileChoiceSheet :model-value="card" label="カード名" :options="cardOptions"
     @update:model-value="emit('update:card',$event)"/>
@@ -86,20 +87,31 @@ const emit=defineEmits(['update:card','update:month'])
  font-variant-numeric:tabular-nums;
 }
 .card-usage-summary-month input{
- display:inline-flex;
+ display:inline-flex!important;
  align-items:center;
  -webkit-appearance:none;
  appearance:none;
  width:100%!important;
  min-width:0!important;
  max-width:100%!important;
- padding-inline:8px!important;
+ padding:0 8px!important;
  overflow:hidden;
 }
 .card-usage-summary-month input::-webkit-date-and-time-value{
+ display:inline-flex!important;
+ align-items:center!important;
  min-width:0;
  max-width:100%;
+ margin:0;
+ padding:0;
  text-align:left;
+}
+.card-usage-summary-month input::-webkit-datetime-edit,
+.card-usage-summary-month input::-webkit-datetime-edit-fields-wrapper{
+ display:inline-flex;
+ align-items:center;
+ min-width:0;
+ padding:0;
 }
 .card-usage-summary-month input::-webkit-calendar-picker-indicator{
  flex:none;

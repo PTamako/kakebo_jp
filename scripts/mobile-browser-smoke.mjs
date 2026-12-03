@@ -365,6 +365,8 @@ try{
       alertStage='loaded preferences start clean and allow a single configured threshold'
       failAlertRead=false
       await page.getByRole('button',{name:'カードを編集'}).click()
+      const openPrimary=()=>cardEditor.getByRole('button',{name:'通知ルール 1 を編集',exact:true}).click()
+      await openPrimary()
       const enabled=cardEditor.getByRole('checkbox',{name:'通知を有効にする'})
       const lower=cardEditor.getByRole('spinbutton',{name:/下限/})
       const upper=cardEditor.getByRole('spinbutton',{name:/上限/})
@@ -377,10 +379,12 @@ try{
       assert.equal(alertWrites.at(-1).settings.upperEnabled,false,'blank upper threshold should remain disabled')
       alertStage='disabling and reopening preserves threshold preferences'
       await page.getByRole('button',{name:'カードを編集'}).click()
+      await openPrimary()
       assert.equal(await lower.inputValue(),'120000');assert.equal(await upper.inputValue(),'')
       await enabled.uncheck();await cardEditor.getByRole('button',{name:'保存',exact:true}).click()
       await cardEditor.waitFor({state:'hidden'})
       await page.getByRole('button',{name:'カードを編集'}).click()
+      await openPrimary()
       assert.equal(await enabled.isChecked(),false)
       assert.equal(await lower.inputValue(),'120000','disabling notifications must preserve the lower threshold after reload')
       assert.equal(await upper.inputValue(),'','the unused threshold must not silently re-enable')
@@ -388,6 +392,7 @@ try{
       await cardEditor.waitFor({state:'hidden'})
       alertStage='renaming and changing a threshold retain the draft after a conflict'
       await page.getByRole('button',{name:'カードを編集'}).click()
+      await openPrimary()
       await cardEditor.getByRole('textbox',{name:'カード名'}).fill('通知テストカード修正')
       await lower.fill('130000')
       const beforeAlertWrites=alertWrites.length,beforeCardEdits=cardEdits.length
@@ -405,6 +410,7 @@ try{
       assert.equal(cardEdits.at(-1).alertSettings.lowerThresholdJpy,130000)
       assert.equal(alertWrites.length,beforeAlertWrites)
       await page.getByRole('button',{name:'カードを編集'}).click()
+      await openPrimary()
       assert.equal(await lower.inputValue(),'130000')
       alertStage='custom date fields align and fit in the primary and extra rules on iPhone'
       const alertPanel=cardEditor.locator('.card-spending-alert-settings')
@@ -412,16 +418,18 @@ try{
       const primaryDates=alertPanel.locator('.card-alert-cycle input[type=date]')
       await primaryDates.nth(0).fill('2026-11-18')
       await primaryDates.nth(1).fill('2027-01-10')
+      await alertPanel.getByRole('button',{name:'一覧に戻る'}).click()
       await alertPanel.getByRole('button',{name:'＋ 通知ルールを追加'}).click()
       const extra=alertPanel.locator('.card-alert-extra').first()
       await extra.locator('select').selectOption('custom')
       await extra.getByRole('spinbutton',{name:/上限/}).fill('40000')
       await extra.locator('input[type=date]').nth(0).fill('2026-12-16')
       await extra.locator('input[type=date]').nth(1).fill('2027-01-15')
-      const dates=alertPanel.locator('input[type=date]')
-      assert.equal(await dates.count(),4)
       for(let i=0;i<4;i++){
-        const date=dates.nth(i)
+        if(i===2){await alertPanel.getByRole('button',{name:'一覧に戻る'}).click();await openPrimary()}
+        const dates=alertPanel.locator('input[type=date]')
+        assert.equal(await dates.count(),2,'only the selected rule editor is mounted')
+        const date=dates.nth(i%2)
         await assertNativeTemporalLayout(date,'カード通知の日付 '+i,width)
         const bounds=await date.evaluate(el=>{
           const rect=el.getBoundingClientRect()
@@ -442,8 +450,11 @@ try{
       assert.equal(alertWrites.at(-1).settings.endDate,'2027-01-10')
       assert.equal(alertWrites.at(-1).settings.extraRules[0].endDate,'2027-01-15')
       await page.getByRole('button',{name:'カードを編集'}).click()
+      await openPrimary()
       await cardEditor.locator('.card-alert-cycle input[type=date]').first().waitFor()
       assert.equal(await cardEditor.locator('.card-alert-cycle input[type=date]').first().inputValue(),'2026-11-18')
+      await alertPanel.getByRole('button',{name:'一覧に戻る'}).click()
+      await alertPanel.getByRole('button',{name:'通知ルール 2 を編集',exact:true}).click()
       assert.equal(await cardEditor.locator('.card-alert-extra input[type=date]').last().inputValue(),'2027-01-15')
       await cardEditor.getByRole('button',{name:'閉じる'}).click()
       await cardEditor.waitFor({state:'hidden'})

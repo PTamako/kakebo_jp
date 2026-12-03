@@ -2,6 +2,7 @@
 import {computed,nextTick,onBeforeUnmount,ref,watch} from 'vue'
 import MobileChoiceSegments from './MobileChoiceSegments.vue'
 import MobileChoiceSheet from './MobileChoiceSheet.vue'
+import {cardRuleRows,CARD_RULE_STATUS_LABELS,cardRuleYen,cardRulePeriodLabel} from './card-alert-rule-view.js'
 import {creditCardAlertDefaults,creditCardAlertDraft,validCreditCardAlertSettings,
  sameCreditCardAlertSettings,validCreditCardAlertAnchor,validPaymentSourceName} from './credit-card-alert-settings.js'
 
@@ -31,6 +32,7 @@ const original=ref(null),sharedUsers=ref([])
 const alertEnabled=ref(false),lowerThreshold=ref('100000'),upperThreshold=ref('300000')
 const cycleStartMonth=ref(10),cycleStartDay=ref(11)
 const periodType=ref('yearly'),startDate=ref(''),endDate=ref(''),ruleName=ref(''),extraRules=ref([])
+const editingRuleKey=ref('')
 const periodOptions=[{value:'monthly',label:'毎月'},{value:'yearly',label:'毎年'},
  {value:'custom',label:'期間指定'},{value:'billing',label:'カード締め日基準'}]
 const toExtraDraft=rule=>({ruleId:rule.ruleId,enabled:!!rule.enabled,ruleName:rule.ruleName||'',
@@ -38,6 +40,7 @@ const toExtraDraft=rule=>({ruleId:rule.ruleId,enabled:!!rule.enabled,ruleName:ru
  month:rule.cycleStartMonth??1,day:rule.cycleStartDay??1,periodType:rule.periodType||'yearly',
  startDate:rule.startDate||'',endDate:rule.endDate||''})
 function resetAlertDraft(alerts){
+ editingRuleKey.value=''
  alertEnabled.value=!!alerts.enabled
  lowerThreshold.value=alerts.lowerEnabled?String(alerts.lowerThresholdJpy):''
  upperThreshold.value=alerts.upperEnabled?String(alerts.upperThresholdJpy):''
@@ -48,11 +51,16 @@ function resetAlertDraft(alerts){
 }
 function addAlertRule(){
  if(extraRules.value.length>=9)return
- extraRules.value.push({ruleId:crypto.randomUUID().replaceAll('-',''),enabled:true,ruleName:'',
+ const ruleId=crypto.randomUUID().replaceAll('-','')
+ extraRules.value.push({ruleId,enabled:true,ruleName:'',
   lower:'',upper:'',month:1,day:1,periodType:'custom',startDate:'',endDate:''})
+ editingRuleKey.value=ruleId
 }
 function removeAlertRule(id){
- if(window.confirm('この通知ルールを削除しますか？'))extraRules.value=extraRules.value.filter(rule=>rule.ruleId!==id)
+ if(window.confirm('この通知ルールを削除しますか？')){
+  extraRules.value=extraRules.value.filter(rule=>rule.ruleId!==id)
+  editingRuleKey.value=''
+ }
 }
 const moneyLabel=n=>new Intl.NumberFormat('ja-JP').format(n)+'円'
 const totalsFor=id=>(props.alertSettings?.periodTotals||[]).filter(row=>row.ruleId===id)
@@ -95,6 +103,20 @@ const alertDraft=computed(()=>creditCardAlertDraft({enabled:alertEnabled.value,l
  upper:upperThreshold.value,month:cycleStartMonth.value,day:cycleStartDay.value,
  periodType:periodType.value,startDate:startDate.value,endDate:endDate.value,ruleName:ruleName.value,
  extraRules:extraRules.value.map(rule=>({ruleId:rule.ruleId,...creditCardAlertDraft(rule)}))}))
+const ruleRows=computed(()=>cardRuleRows({...alertDraft.value,
+ periodTotals:props.alertSettings?.periodTotals||[]},closingDay.value))
+const liveRuleRows=computed(()=>ruleRows.value.filter(row=>row.status!=='ended'))
+const archivedRuleRows=computed(()=>ruleRows.value.filter(row=>row.status==='ended'))
+const editingExtra=computed(()=>extraRules.value.filter(rule=>rule.ruleId===editingRuleKey.value))
+function copyAlertRule(row){
+ if(extraRules.value.length>=9)return
+ const ruleId=crypto.randomUUID().replaceAll('-','')
+ const copy=toExtraDraft({...row.rule,ruleId})
+ copy.ruleName=(copy.ruleName+' コピー').trim().slice(0,60)
+ copy.enabled=true
+ if(copy.periodType==='custom'){copy.startDate='';copy.endDate=''}
+ extraRules.value.push(copy);editingRuleKey.value=ruleId
+}
 const alertValid=computed(()=>!alertsAvailable.value||validCreditCardAlertSettings(alertDraft.value))
 const alertDirty=computed(()=>alertsAvailable.value&&!sameCreditCardAlertSettings(props.alertSettings,alertDraft.value))
 const cycleRangeLabel=computed(()=>{
@@ -313,11 +335,34 @@ onBeforeUnmount(()=>{
                 class="card-spending-alert-settings">
                 <div class="card-alert-heading">
                   <strong>クレジットカードの利用額通知</strong>
+                  <button v-if="editingRuleKey" type="button" class="card-alert-back" @click="editingRuleKey=''">一覧に戻る</button>
+                </div>
+                <template v-if="!editingRuleKey">
+                  <div v-for="row in liveRuleRows" :key="row.key" class="card-rule-list-item">
+                    <button type="button" class="card-rule-list-button" :aria-label="'通知ルール '+(row.index+1)+' を編集'" :disabled="saving||busy" @click="editingRuleKey=row.key">
+                      <span class="card-rule-list-title"><strong>{{row.name}}</strong><small>{{CARD_RULE_STATUS_LABELS[row.status]}}</small><span aria-hidden="true">›</span></span>
+                      <small>{{cardRulePeriodLabel(row.period)}}</small>
+                      <small>下限 {{cardRuleYen(row.lower)}} · 上限 {{cardRuleYen(row.upper)}}</small>
+                      <span v-if="row.amount!==null" class="card-rule-list-amount">利用額 {{cardRuleYen(row.amount)}}</span>
+                    </button>
+                  </div>
+                  <details v-if="archivedRuleRows.length" class="card-alert-history">
+                    <summary>終了済み（{{archivedRuleRows.length}}）</summary>
+                    <div v-for="row in archivedRuleRows" :key="row.key" class="card-rule-list-item">
+                      <button type="button" class="card-rule-list-button" :aria-label="'通知ルール '+(row.index+1)+' を編集'" :disabled="saving||busy" @click="editingRuleKey=row.key">
+                        <span class="card-rule-list-title"><strong>{{row.name}}</strong><span aria-hidden="true">›</span></span>
+                        <small>{{cardRulePeriodLabel(row.period)}}</small>
+                        <span class="card-rule-list-amount">利用額 {{cardRuleYen(row.amount)}}</span>
+                      </button>
+                      <button type="button" class="card-rule-copy" :disabled="saving||busy||extraRules.length>=9" @click="copyAlertRule(row)">コピー</button>
+                    </div>
+                  </details>
+                </template>
+                <template v-if="editingRuleKey==='primary'">
                   <label class="card-alert-toggle">
                     <input v-model="alertEnabled" type="checkbox" :disabled="saving||busy||alertLoading" />
                     <span>通知を有効にする</span>
                   </label>
-                </div>
                 <label class="card-editor-field">
                   <span>ルール名（任意）</span>
                   <input v-model="ruleName" maxlength="60" placeholder="例：キャンペーン" :disabled="saving||busy" />
@@ -357,9 +402,10 @@ onBeforeUnmount(()=>{
                     <span>{{row.start}} ～ {{row.end}}</span><strong>{{moneyLabel(row.amount)}}</strong>
                   </div>
                 </details>
-                <article v-for="(rule,index) in extraRules" :key="rule.ruleId" class="card-alert-extra">
+                </template>
+                <article v-for="rule in editingExtra" :key="rule.ruleId" class="card-alert-extra">
                   <div class="card-alert-heading">
-                    <strong>通知ルール {{index+2}}</strong>
+                    <strong>通知ルールを編集</strong>
                     <button type="button" class="card-alert-remove" :disabled="saving||busy" @click="removeAlertRule(rule.ruleId)">削除</button>
                   </div>
                   <label class="card-alert-toggle"><input v-model="rule.enabled" type="checkbox" :disabled="saving||busy" />通知を有効にする</label>
@@ -385,7 +431,7 @@ onBeforeUnmount(()=>{
                     </div>
                   </details>
                 </article>
-                <button type="button" class="card-alert-add" :disabled="saving||busy||extraRules.length>=9" @click="addAlertRule">＋ 通知ルールを追加</button>
+                <button type="button" v-if="!editingRuleKey" class="card-alert-add" :disabled="saving||busy||extraRules.length>=9" @click="addAlertRule">＋ 通知ルールを追加</button>
                 <p v-if="!alertValid" role="alert" class="card-editor-error">金額・集計期間を確認してください。下限は上限より小さく、開始日は終了日以前にしてください。</p>
                 <small class="card-editor-hint">下限は期間終了後、上限は超過時に通知します。</small>
               </section>
@@ -475,6 +521,15 @@ onBeforeUnmount(()=>{
 .card-editor-field :deep(.mobile-choice-trigger){background:var(--card,#fff);min-height:48px}
 .card-editor-hint{font-size:12px;line-height:1.5;color:var(--muted,#78818a);margin:0}
 .card-spending-alert-settings{display:grid;grid-template-columns:minmax(0,1fr);min-width:0;gap:12px;padding:13px;border:1px solid var(--line,#e2e5ea);border-radius:13px;background:var(--paper,#fafbfc)}
+.card-alert-back,.card-rule-copy{flex:none;min-height:44px;border:1px solid var(--line);border-radius:10px;background:var(--card);color:var(--blue-dark);font-size:12px;padding:6px 10px}
+.card-rule-list-item{display:grid;grid-template-columns:minmax(0,1fr);min-width:0;gap:5px}
+.card-rule-list-button{display:grid;grid-template-columns:minmax(0,1fr);gap:5px;width:100%;min-width:0;text-align:left;box-sizing:border-box;padding:10px 12px;border:1px solid var(--line);border-radius:11px;background:var(--card);color:var(--ink);font:inherit}
+.card-rule-list-title{display:flex;gap:7px;align-items:center;min-width:0}
+.card-rule-list-title strong{flex:1;min-width:0;overflow-wrap:anywhere;font-size:13px}
+.card-rule-list-button small{color:var(--muted);font-size:11px;overflow-wrap:anywhere}
+.card-rule-list-title small{flex:none}
+.card-rule-list-amount{font-size:13px;font-weight:700}
+.card-alert-history .card-rule-list-item{margin-bottom:7px}
 .card-alert-extra{display:grid;grid-template-columns:minmax(0,1fr);gap:10px;border-top:1px solid var(--line,#e2e5ea);padding-top:12px;min-width:0}
 .card-alert-add,.card-alert-remove{min-height:44px;border:1px solid var(--line,#e2e5ea);border-radius:10px;background:var(--card,#fff);color:var(--blue-dark,#526c99);font:inherit;font-weight:700;padding:8px 12px}
 .card-alert-remove{font-size:12px;color:#b6294b}

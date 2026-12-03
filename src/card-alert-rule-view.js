@@ -1,0 +1,24 @@
+import {cardAlertPeriod} from './card-alert-periods.js'
+export const cardRuleToday=()=>new Date(Date.now()+9*3600000).toISOString().slice(0,10)
+export function cardRuleStatus(rule,day=cardRuleToday()){
+ if(rule.periodType==='custom'&&rule.endDate&&rule.endDate<day)return 'ended'
+ if(!rule.enabled)return 'paused'
+ if(rule.periodType==='custom'&&rule.startDate&&rule.startDate>day)return 'upcoming'
+ return 'active'
+}
+export const CARD_RULE_STATUS_LABELS={active:'集計中',upcoming:'開始前',ended:'終了済み',paused:'停止中'}
+export function cardRuleRows(settings,closingDay,day=cardRuleToday()){
+ if(!settings)return []
+ const rules=[{...settings,ruleId:null},...(settings.extraRules||[])]
+ return rules.map((rule,index)=>{
+  const period=cardAlertPeriod(day,rule,closingDay)
+  const total=period&&settings.periodTotals?.find(row=>row.ruleId===rule.ruleId&&row.start===period.start&&row.end===period.end)
+  const amount=Number.isSafeInteger(total?.amount)&&total.amount>=0?total.amount:null
+  return {rule,ruleId:rule.ruleId,key:rule.ruleId||'primary',index,
+   name:rule.ruleName?.trim()||'通知ルール '+(index+1),status:cardRuleStatus(rule,day),
+   period,amount,
+   lower:rule.lowerEnabled?rule.lowerThresholdJpy:null,upper:rule.upperEnabled?rule.upperThresholdJpy:null}
+ })
+}
+export const cardRuleYen=n=>n==null?'—':'¥'+n.toLocaleString('ja-JP')
+export const cardRulePeriodLabel=period=>period?period.start.replaceAll('-','/')+' ～ '+period.end.replaceAll('-','/'):'期間未設定'

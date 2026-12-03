@@ -1,4 +1,5 @@
 import test from 'node:test'
+import {cardRuleRows,cardRuleStatus} from '../src/card-alert-rule-view.js'
 import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
 import {DatabaseSync} from 'node:sqlite'
@@ -283,11 +284,11 @@ function editor(initial={}){
  const records=[]
  props.onSave=async value=>{records.push(value)}
  const api=new Function('props','computed','ref','defineEmits','creditCardAlertDefaults','creditCardAlertDraft',
-  'validCreditCardAlertSettings','sameCreditCardAlertSettings','validCreditCardAlertAnchor','validPaymentSourceName',
+  'validCreditCardAlertSettings','sameCreditCardAlertSettings','validCreditCardAlertAnchor','validPaymentSourceName','cardRuleRows',
   body+'\n'+save+`\nresetDraft();return {save,alertEnabled,lowerThreshold,upperThreshold,dirty,alertValid,name,
    alertDraft,alertDirty,sourceType,statGroup,periodType,startDate,endDate,extraRules,addAlertRule};`)(props,f=>({get value(){return f()}}),value=>({value}),()=>()=>{},
   creditCardAlertDefaults,creditCardAlertDraft,validCreditCardAlertSettings,sameCreditCardAlertSettings,
-  (month,day)=>!!cardSpendingPeriod('2026-12-02',month,day),validPaymentSourceName)
+  (month,day)=>!!cardSpendingPeriod('2026-12-02',month,day),validPaymentSourceName,cardRuleRows)
  return {api,records,props}
 }
 test('actual editor setup: unchanged disabled preferences are clean, off/on round-trips, blank sides remain blank',async()=>{
@@ -356,4 +357,17 @@ test('editor saves custom dates and independent extra rules without modifying ex
  assert.equal(records[0].detailsChanged,false)
  assert.equal(records[0].alertSettings.periodType,'custom')
  assert.equal(records[0].alertSettings.extraRules[0].periodType,'billing')
+})
+
+test('rule view matches each server period total and archives only after its inclusive final day',()=>{
+ const first=creditCardAlertDraft({enabled:true,lower:'10000',upper:'44000',month:1,day:1,
+  periodType:'custom',startDate:'2026-11-16',endDate:'2026-12-15',ruleName:'first'})
+ const second={...first,ruleId:'a'.repeat(32),ruleName:'second',startDate:'2026-12-16',endDate:'2027-01-15'}
+ const settings={...first,extraRules:[second],periodTotals:[{ruleId:null,start:first.startDate,end:first.endDate,amount:18000}]}
+ let rows=cardRuleRows(settings,15,'2026-12-15')
+ assert.deepEqual(rows.map(row=>[row.status,row.amount]),[['active',18000],['upcoming',null]])
+ rows=cardRuleRows(settings,15,'2026-12-16')
+ assert.deepEqual(rows.map(row=>[row.status,row.amount]),[['ended',18000],['active',null]])
+ assert.equal(cardRuleStatus({...first,enabled:false},'2026-12-16'),'ended')
+ assert.equal(cardRuleStatus({...first,enabled:false},'2026-12-15'),'paused')
 })

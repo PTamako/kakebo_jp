@@ -5,6 +5,7 @@ import MobileChoiceSheet from './MobileChoiceSheet.vue'
 // its authenticated card choices, month, and computed utilization value.
 defineProps({
  card:{type:String,default:''},
+ showCard:{type:Boolean,default:true},
  month:{type:String,default:''},
  amount:{type:String,default:'—'},
  cardOptions:{type:Array,default:()=>[]}
@@ -14,7 +15,7 @@ const emit=defineEmits(['update:card','update:month'])
 
 <template>
  <div class="finance-inputs card-billing-fields card-usage-summary" role="group" aria-label="カード別利用額の確認">
-  <label class="card-usage-summary-field card-usage-summary-card">
+  <label v-if="showCard" class="card-usage-summary-field card-usage-summary-card">
    <span>カード</span>
    <MobileChoiceSheet :model-value="card" label="カード名" :options="cardOptions"
     @update:model-value="emit('update:card',$event)"/>

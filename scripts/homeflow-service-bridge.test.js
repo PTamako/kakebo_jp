@@ -122,10 +122,10 @@ test('private credit-card spending projection is owner-scoped and read-only',asy
     throw Error('unexpected first query')
    },
    async all(){
-    if(sql.includes('SUM(e.amount)'))return {results:[{alert_id:'a'.repeat(32),amount:125000}]}
+    if(sql.includes('SUM(e.amount)'))return {results:[{idx:0,amount:125000}]}
     return {results:[{payment_source:'楽天カード',alert_id:'a'.repeat(32),enabled:1,lower_enabled:1,
     lower_threshold_jpy:100000,upper_enabled:1,upper_threshold_jpy:300000,
-    cycle_start_month:10,cycle_start_day:11,version:2,name:'楽天カード'}]}}
+    cycle_start_month:10,cycle_start_day:11,version:2,name:'楽天カード',closing_day:15,period_config:'{}'}]}}
   }
  }}
  const request=new Request('https://internal.invalid/api/internal/credit-card-spending-alerts?'+

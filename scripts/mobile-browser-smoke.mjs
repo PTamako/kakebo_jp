@@ -422,8 +422,9 @@ try{
       await primaryDates.nth(1).fill(firstEnd)
       await alertPanel.getByRole('button',{name:'一覧に戻る'}).click()
       await alertPanel.getByRole('button',{name:'＋ 通知ルールを追加'}).click()
-      const extra=alertPanel.locator('.card-alert-extra').first()
-      await extra.locator('select').selectOption('custom')
+      // Primary and additional rules now use the same editor surface.
+      const extra=alertPanel
+      await extra.locator('select').first().selectOption('custom')
       await extra.getByRole('spinbutton',{name:/上限/}).fill('40000')
       await extra.locator('input[type=date]').nth(0).fill(nextStart)
       await extra.locator('input[type=date]').nth(1).fill(nextEnd)

@@ -411,3 +411,25 @@ test('card editor contains only rule configuration; per-period amounts remain in
  assert.match(panel,/card-rule-meter/)
  assert.match(panel,/card-rule-usage-archive/)
 })
+
+test('deleting the primary rule stops only its notifications and preserves extra rules',async t=>{
+ const f=fixture(t)
+ const primary=creditCardAlertDraft({enabled:true,lower:'10000',upper:'',month:10,day:11,ruleName:'primary'})
+ const extra={...creditCardAlertDraft({enabled:true,lower:'',upper:'20000',month:10,day:11,ruleName:'extra'}),ruleId:'a'.repeat(32)}
+ assert.equal((await f.post({...primary,extraRules:[extra]})).status,200)
+ const before=await (await f.snapshot()).json()
+ assert.ok(before.items.some(item=>item.ruleName==='primary'))
+ assert.ok(before.items.some(item=>item.ruleName==='extra'))
+ const deleted={...primary,primaryDeleted:true,extraRules:[extra]}
+ assert.equal(validCreditCardAlertSettings(deleted),true)
+ assert.equal((await f.post(deleted,1)).status,200)
+ const after=await (await f.snapshot()).json()
+ assert.equal(after.items.some(item=>item.ruleName==='primary'),false)
+ assert.ok(after.items.some(item=>item.ruleName==='extra'))
+ assert.equal(cardRuleRows(deleted,10).some(row=>row.key==='primary'),false)
+ assert.equal(countLiveCardAlertRules(deleted),1)
+ assert.equal(canAddCardAlertRule(deleted),true)
+ const allDeleted={...deleted,extraRules:[]}
+ assert.equal((await f.post(allDeleted,2)).status,200)
+ assert.deepEqual((await (await f.snapshot()).json()).items,[])
+})

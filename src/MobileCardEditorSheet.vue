@@ -420,13 +420,62 @@ onBeforeUnmount(()=>{
 .card-editor-top h2{font-size:18px;font-weight:800;margin:0}
 .card-editor-close{min-height:44px;border:0;border-radius:11px;padding:9px 13px;color:var(--blue-dark,#526c99);background:var(--tint,#f0f2f6);font-size:14px;font-weight:700}
 .card-editor-form{display:flex;flex-direction:column;min-height:0;overflow:hidden;flex:1}
-.card-editor-body{display:grid;align-content:start;gap:15px;min-height:0;overflow-y:auto;overscroll-behavior:contain;-webkit-overflow-scrolling:touch;padding:0 16px 16px}
-.card-editor-field{display:grid;gap:7px;min-width:0;color:var(--muted,#73808b);font-size:13px;font-weight:750}
+.card-editor-body{display:grid;align-content:start;gap:15px;min-height:0;min-width:0;grid-template-columns:minmax(0,1fr);overflow-y:auto;overscroll-behavior:contain;-webkit-overflow-scrolling:touch;padding:0 16px 16px}
+.card-editor-field{display:grid;grid-template-columns:minmax(0,1fr);gap:7px;min-width:0;color:var(--muted,#73808b);font-size:13px;font-weight:750}
 .card-editor-field>input,.card-editor-field>select{box-sizing:border-box;display:block;width:100%;min-width:0;min-height:48px;border:1px solid var(--line,#e1e5ec);border-radius:11px;background:var(--card,#fff);color:var(--ink,#25303a);padding:10px 12px;font:inherit;font-size:16px;font-weight:500;outline-offset:1px}
+/* This editor is teleported to body, so main's native temporal alignment
+   rules do not reach it. Constrain iOS WebKit's intrinsic date width without
+   replacing the native picker; apply to the main rule and all extra rules. */
+.card-editor-field>input[type="date"]{
+ display:inline-flex!important;
+ align-items:center;
+ justify-self:stretch;
+ inline-size:100%!important;
+ width:100%!important;
+ min-inline-size:0!important;
+ max-inline-size:100%!important;
+ min-width:0!important;
+ max-width:100%!important;
+ box-sizing:border-box!important;
+ height:48px;
+ min-height:48px;
+ margin:0!important;
+ padding:0 12px!important;
+ overflow:hidden;
+ -webkit-appearance:none;
+ appearance:none;
+ line-height:normal;
+ text-align:left;
+}
+.card-editor-field>input[type="date"]::-webkit-date-and-time-value{
+ display:inline-flex!important;
+ align-items:center!important;
+ align-self:center;
+ min-width:0;
+ max-width:100%;
+ min-height:1.5em;
+ margin:0;
+ padding:0;
+ text-align:left;
+}
+.card-editor-field>input[type="date"]::-webkit-datetime-edit,
+.card-editor-field>input[type="date"]::-webkit-datetime-edit-fields-wrapper{
+ display:inline-flex;
+ align-items:center;
+ min-width:0;
+ padding:0;
+}
+.card-editor-field>input[type="date"]::-webkit-calendar-picker-indicator{
+ align-self:center;
+ flex:none;
+ max-width:18px;
+ margin:0;
+ padding:0;
+}
 .card-editor-field :deep(.mobile-choice-trigger){background:var(--card,#fff);min-height:48px}
 .card-editor-hint{font-size:12px;line-height:1.5;color:var(--muted,#78818a);margin:0}
-.card-spending-alert-settings{display:grid;gap:12px;padding:13px;border:1px solid var(--line,#e2e5ea);border-radius:13px;background:var(--paper,#fafbfc)}
-.card-alert-extra{display:grid;gap:10px;border-top:1px solid var(--line,#e2e5ea);padding-top:12px;min-width:0}
+.card-spending-alert-settings{display:grid;grid-template-columns:minmax(0,1fr);min-width:0;gap:12px;padding:13px;border:1px solid var(--line,#e2e5ea);border-radius:13px;background:var(--paper,#fafbfc)}
+.card-alert-extra{display:grid;grid-template-columns:minmax(0,1fr);gap:10px;border-top:1px solid var(--line,#e2e5ea);padding-top:12px;min-width:0}
 .card-alert-add,.card-alert-remove{min-height:44px;border:1px solid var(--line,#e2e5ea);border-radius:10px;background:var(--card,#fff);color:var(--blue-dark,#526c99);font:inherit;font-weight:700;padding:8px 12px}
 .card-alert-remove{font-size:12px;color:#b6294b}
 .card-alert-history{font-size:13px;color:var(--muted,#73808b)}
@@ -436,7 +485,7 @@ onBeforeUnmount(()=>{
 .card-alert-heading{display:flex;align-items:center;justify-content:space-between;gap:10px;color:var(--ink,#242830);font-size:14px}
 .card-alert-toggle{display:flex;align-items:center;gap:7px;min-height:40px;font-size:12px}
 .card-alert-toggle input{width:19px;height:19px;accent-color:var(--blue,#d05a81)}
-.card-alert-cycle{display:grid;gap:8px;color:var(--muted,#73808b);font-size:13px;font-weight:750}
+.card-alert-cycle{display:grid;grid-template-columns:minmax(0,1fr);min-width:0;gap:8px;color:var(--muted,#73808b);font-size:13px;font-weight:750}
 .card-alert-cycle-inputs{display:flex;gap:10px}
 .card-alert-cycle-inputs label{display:flex;align-items:center;gap:6px;flex:1}
 .card-alert-cycle-inputs input{box-sizing:border-box;width:68px;min-height:42px;border:1px solid var(--line,#e1e5ec);border-radius:9px;padding:6px 8px;background:var(--card,#fff);color:var(--ink,#25303a);font:inherit}

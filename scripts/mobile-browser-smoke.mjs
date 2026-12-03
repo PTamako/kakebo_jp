@@ -406,6 +406,45 @@ try{
       assert.equal(alertWrites.length,beforeAlertWrites)
       await page.getByRole('button',{name:'カードを編集'}).click()
       assert.equal(await lower.inputValue(),'130000')
+      alertStage='custom date fields align and fit in the primary and extra rules on iPhone'
+      const alertPanel=cardEditor.locator('.card-spending-alert-settings')
+      await alertPanel.locator('select').first().selectOption('custom')
+      const primaryDates=alertPanel.locator('.card-alert-cycle input[type=date]')
+      await primaryDates.nth(0).fill('2026-11-18')
+      await primaryDates.nth(1).fill('2027-01-10')
+      await alertPanel.getByRole('button',{name:'＋ 通知ルールを追加'}).click()
+      const extra=alertPanel.locator('.card-alert-extra').first()
+      await extra.locator('select').selectOption('custom')
+      await extra.getByRole('spinbutton',{name:/上限/}).fill('40000')
+      await extra.locator('input[type=date]').nth(0).fill('2026-12-16')
+      await extra.locator('input[type=date]').nth(1).fill('2027-01-15')
+      const dates=alertPanel.locator('input[type=date]')
+      assert.equal(await dates.count(),4)
+      for(let i=0;i<4;i++){
+        const date=dates.nth(i)
+        await assertNativeTemporalLayout(date,'カード通知の日付 '+i,width)
+        const bounds=await date.evaluate(el=>{
+          const rect=el.getBoundingClientRect()
+          const label=el.closest('label').getBoundingClientRect()
+          const panel=el.closest('.card-spending-alert-settings').getBoundingClientRect()
+          const body=el.closest('.card-editor-body')
+          return {left:rect.left,right:rect.right,width:rect.width,labelLeft:label.left,
+            labelRight:label.right,panelRight:panel.right,overflow:body.scrollWidth-body.clientWidth}
+        })
+        assert.ok(bounds.left>=bounds.labelLeft-1&&bounds.right<=bounds.labelRight+1&&
+          bounds.right<=bounds.panelRight+1&&bounds.overflow<=2,
+          'Card alert dates must not overflow their own column at '+width+'px: '+JSON.stringify(bounds))
+        assert.ok(bounds.width>=150,'Card alert date must remain comfortably touch-sized at '+width)
+      }
+      await cardEditor.getByRole('button',{name:'保存',exact:true}).click()
+      await cardEditor.waitFor({state:'hidden'})
+      assert.equal(alertWrites.at(-1).settings.startDate,'2026-11-18')
+      assert.equal(alertWrites.at(-1).settings.endDate,'2027-01-10')
+      assert.equal(alertWrites.at(-1).settings.extraRules[0].endDate,'2027-01-15')
+      await page.getByRole('button',{name:'カードを編集'}).click()
+      await cardEditor.locator('.card-alert-cycle input[type=date]').first().waitFor()
+      assert.equal(await cardEditor.locator('.card-alert-cycle input[type=date]').first().inputValue(),'2026-11-18')
+      assert.equal(await cardEditor.locator('.card-alert-extra input[type=date]').last().inputValue(),'2027-01-15')
       await cardEditor.getByRole('button',{name:'閉じる'}).click()
       await cardEditor.waitFor({state:'hidden'})
     }catch(error){

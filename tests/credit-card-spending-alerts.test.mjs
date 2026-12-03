@@ -287,7 +287,7 @@ function editor(initial={}){
  const api=new Function('props','computed','ref','defineEmits','creditCardAlertDefaults','creditCardAlertDraft',
   'validCreditCardAlertSettings','sameCreditCardAlertSettings','validCreditCardAlertAnchor','validPaymentSourceName','cardRuleRows','canAddCardAlertRule','sortCardRuleRows',
   body+'\n'+save+`\nresetDraft();return {save,alertEnabled,lowerThreshold,upperThreshold,dirty,alertValid,name,
-   alertDraft,alertDirty,sourceType,statGroup,periodType,startDate,endDate,extraRules,addAlertRule};`)(props,f=>({get value(){return f()}}),value=>({value}),()=>()=>{},
+   alertDraft,alertDirty,sourceType,statGroup,periodType,startDate,endDate,extraRules,addAlertRule};`)(props,f=>typeof f==='function'?({get value(){return f()}}):({get value(){return f.get()},set value(value){f.set(value)}}),value=>({value}),()=>()=>{},
   creditCardAlertDefaults,creditCardAlertDraft,validCreditCardAlertSettings,sameCreditCardAlertSettings,
   (month,day)=>!!cardSpendingPeriod('2026-12-02',month,day),validPaymentSourceName,cardRuleRows,canAddCardAlertRule,sortCardRuleRows)
  return {api,records,props}

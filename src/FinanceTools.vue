@@ -2,6 +2,7 @@
 import { ref, computed, inject, onMounted, onUnmounted, watch, nextTick } from 'vue'
 import FinanceManagementHeader from './FinanceManagementHeader.vue'
 import CardUsageSummaryFields from './CardUsageSummaryFields.vue'
+import CardAlertUsagePanel from './CardAlertUsagePanel.vue'
 import OriginalOtherManagement from './OriginalOtherManagement.vue'
 import CardManagementControls from './CardManagementControls.vue'
 import OriginalCardManagementPanel from './OriginalCardManagementPanel.vue'
@@ -316,6 +317,7 @@ watch(()=>props.cardSettingsRequest,()=>{managementTab.value='cards';cardMode.va
 const selectedCard = ref('')
 const cardMessage = ref('')
 const cardAlertSettings=ref(null),cardAlertLoading=ref(false),cardAlertError=ref('')
+const cardAlertUsageRefresh=ref(0)
 let cardSelectionRequest=0
 const cardShareOwnerId=ref(''),cardShareTargets=ref([]),cardShareOutgoing=ref([]),cardShareReady=ref(false)
 const cardShareOptions=computed(()=>cardShareTargets.value.map(member=>{
@@ -434,6 +436,7 @@ async function saveCardFromSheet(payload){
     }
     selectedCard.value=name
     if(alertSettingsChanged&&cardAlertSettings.value)cardAlertSettings.value={...cardAlertSettings.value,name}
+    if(alertSettingsChanged||metadataChanged)cardAlertUsageRefresh.value++
     for(const grant of shareChanges){
       if(!cardShareTargets.value.some(x=>x.user_id===grant.grantee_user_id))
         throw Error('家庭メンバーの設定を再読み込みしてください')
@@ -1869,6 +1872,9 @@ function onCardRemove(value){
       @update:card="bill.name=$event" @update:month="bill.month=$event" />
     <p v-if="!loaded">全明細を更新してください。</p>
     <p v-else-if="bill.name && cardPeriod" class="card-billing-period">{{cardPeriod.start}} ～ {{cardPeriod.end}} · {{cardTransactions.length}}件（資産移動・ポイント還元を含む）</p>
+    <CardAlertUsagePanel v-if="bill.name&&isCreditCard(bill.name)&&!props.paymentSourceMeta[bill.name]?.is_archived&&(props.paymentSourceMeta[bill.name]?.stat_group||'card')==='card'"
+      :card="bill.name" :closing-day="closingDayFor(bill.name)" :active="props.active&&managementTab==='cards'&&!props.memberView"
+      :api="props.api" :refresh-key="props.ledgerRevision+':'+cardAlertUsageRefresh+':'+(lastLoadedAt?.getTime()||0)" />
     <p v-if="selectedSavedBillStale" class="card-billing-period" role="status">保存済みの請求額と現在のD1明細・締め期間に差があります。再計算して保存してください。</p>
     <div v-if="bill.name" class="card-billing-actions">
       <button type="button" class="card-billing-save" :disabled="!settingsReady || !loaded || !isCreditCard(bill.name) || !cardPeriod" @click="saveCardBill">この月の利用額を保存</button>

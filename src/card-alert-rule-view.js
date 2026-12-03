@@ -10,7 +10,7 @@ export function cardRuleStatus(rule,day=cardRuleToday()){
 export const CARD_RULE_STATUS_LABELS={active:'集計中',upcoming:'開始前',ended:'終了済み',paused:'停止中'}
 export function cardRuleRows(settings,closingDay,day=cardRuleToday()){
  if(!settings)return []
- const rules=[{...settings,ruleId:null},...(settings.extraRules||[])]
+ const rules=[...(settings.primaryDeleted?[]:[{...settings,ruleId:null}]),...(settings.extraRules||[])]
  return rules.map((rule,index)=>{
   const period=cardAlertPeriod(day,rule,closingDay)
   const total=period&&settings.periodTotals?.find(row=>row.ruleId===rule.ruleId&&row.start===period.start&&row.end===period.end)

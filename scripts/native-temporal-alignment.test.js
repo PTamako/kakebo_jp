@@ -52,3 +52,17 @@ test('native pickers, card selection and user-requested no-zoom policy remain un
   assert.doesNotMatch(mobile,/pointer-events:\s*none\s*!important/)
   assert.doesNotMatch(mobile,/::-webkit-calendar-picker-indicator\s*\{[^}]*display:\s*none/)
 })
+
+test('teleported card spending rules keep native date pickers inside their own grid columns',()=>{
+ const sheet=read('src/MobileCardEditorSheet.vue')
+ assert.match(sheet,/<Teleport to="body">/)
+ assert.equal([...sheet.matchAll(/type="date"/g)].length,4)
+ for(const cls of ['card-editor-field','card-spending-alert-settings','card-alert-extra','card-alert-cycle']){
+  assert.ok(sheet.includes('.'+cls+'{display:grid;grid-template-columns:minmax(0,1fr);'),cls)
+ }
+ const style=sheet.split('.card-editor-field>input[type="date"]{')[1].split('}')[0]
+ for(const rule of ['display:inline-flex!important','inline-size:100%!important','min-inline-size:0!important',
+  'max-inline-size:100%!important','box-sizing:border-box!important','padding:0 12px!important','height:48px','overflow:hidden'])
+  assert.ok(style.includes(rule),rule)
+ assert.match(sheet,/::-webkit-date-and-time-value\{[\s\S]*?align-items:center!important;/)
+})

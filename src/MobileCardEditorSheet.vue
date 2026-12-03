@@ -31,7 +31,7 @@ const name=ref(''),sourceType=ref('standard'),statGroup=ref('card'),closingDay=r
 const original=ref(null),sharedUsers=ref([])
 const alertEnabled=ref(false),lowerThreshold=ref('100000'),upperThreshold=ref('300000')
 const cycleStartMonth=ref(10),cycleStartDay=ref(11)
-const periodType=ref('yearly'),startDate=ref(''),endDate=ref(''),ruleName=ref(''),extraRules=ref([])
+const periodType=ref('yearly'),startDate=ref(''),endDate=ref(''),ruleName=ref(''),primaryDeleted=ref(false),extraRules=ref([])
 const editingRuleKey=ref('')
 const periodOptions=[{value:'monthly',label:'毎月'},{value:'yearly',label:'毎年'},
  {value:'custom',label:'期間指定'},{value:'billing',label:'カード締め日基準'}]
@@ -47,7 +47,7 @@ function resetAlertDraft(alerts){
  cycleStartMonth.value=Number(alerts.cycleStartMonth??10)
  cycleStartDay.value=Number(alerts.cycleStartDay??11)
  periodType.value=alerts.periodType||'yearly';startDate.value=alerts.startDate||'';endDate.value=alerts.endDate||''
- ruleName.value=alerts.ruleName||'';extraRules.value=(alerts.extraRules||[]).map(toExtraDraft)
+ ruleName.value=alerts.ruleName||'';primaryDeleted.value=alerts.primaryDeleted===true;extraRules.value=(alerts.extraRules||[]).map(toExtraDraft)
 }
 function addAlertRule(){
  if(!canAddCardAlertRule(alertDraft.value))return
@@ -61,6 +61,12 @@ function removeAlertRule(id){
   extraRules.value=extraRules.value.filter(rule=>rule.ruleId!==id)
   editingRuleKey.value=''
  }
+}
+function deletePrimaryAlertRule(){
+ if(saving.value||props.busy||editingRuleKey.value!=='primary')return
+ if(!window.confirm('この通知ルールを削除しますか？削除後、このルールからの通知は停止します。'))return
+ primaryDeleted.value=true
+ editingRuleKey.value=''
 }
 const todayJst=()=>new Date(Date.now()+9*3600000).toISOString().slice(0,10)
 const isEnded=rule=>rule.periodType==='custom'&&!!rule.endDate&&rule.endDate<todayJst()
@@ -100,6 +106,7 @@ const alertsAvailable=computed(()=>isEdit.value&&!isSpecial.value&&sourceType.va
 const alertDraft=computed(()=>creditCardAlertDraft({enabled:alertEnabled.value,lower:lowerThreshold.value,
  upper:upperThreshold.value,month:cycleStartMonth.value,day:cycleStartDay.value,
  periodType:periodType.value,startDate:startDate.value,endDate:endDate.value,ruleName:ruleName.value,
+ primaryDeleted:primaryDeleted.value,
  extraRules:extraRules.value.map(rule=>({ruleId:rule.ruleId,...creditCardAlertDraft(rule)}))}))
 // The editor manages configuration only. Actual totals belong in Card Usage.
 const ruleRows=computed(()=>cardRuleRows(alertDraft.value,closingDay.value))
@@ -337,6 +344,7 @@ onBeforeUnmount(()=>{
                   <button v-if="editingRuleKey" type="button" class="card-alert-back" @click="editingRuleKey=''">一覧に戻る</button>
                 </div>
                 <template v-if="!editingRuleKey">
+                  <p v-if="!ruleRows.length" class="card-editor-hint">通知ルールは設定されていません。</p>
                   <div v-for="row in liveRuleRows" :key="row.key" class="card-rule-list-item">
                     <button type="button" class="card-rule-list-button" :aria-label="'通知ルール '+(row.index+1)+' を編集'" :disabled="saving||busy" @click="editingRuleKey=row.key">
                       <span class="card-rule-list-title"><strong>{{row.name}}</strong><small>{{CARD_RULE_STATUS_LABELS[row.status]}}</small><span aria-hidden="true">›</span></span>
@@ -357,6 +365,9 @@ onBeforeUnmount(()=>{
                   </details>
                 </template>
                 <template v-if="editingRuleKey==='primary'">
+                  <div class="card-alert-heading"><strong>通知ルールを編集</strong>
+                    <button type="button" class="card-alert-remove" :disabled="saving||busy" @click="deletePrimaryAlertRule">削除</button>
+                  </div>
                   <label class="card-alert-toggle">
                     <input v-model="alertEnabled" type="checkbox" :disabled="saving||busy||alertLoading" />
                     <span>通知を有効にする</span>

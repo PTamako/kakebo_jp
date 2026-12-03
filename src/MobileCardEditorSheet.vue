@@ -29,9 +29,8 @@ const isEdit=computed(()=>props.mode==='edit')
 const isSpecial=computed(()=>isEdit.value&&['現金','その他','其他'].includes(props.cardName))
 const name=ref(''),sourceType=ref('standard'),statGroup=ref('card'),closingDay=ref('末日')
 const original=ref(null),sharedUsers=ref([])
-const alertEnabled=ref(false),lowerThreshold=ref('100000'),upperThreshold=ref('300000')
-const cycleStartMonth=ref(10),cycleStartDay=ref(11)
-const periodType=ref('yearly'),startDate=ref(''),endDate=ref(''),ruleName=ref(''),primaryDeleted=ref(false),extraRules=ref([])
+const primaryRule=ref({enabled:false,lower:'100000',upper:'300000',month:10,day:11,periodType:'yearly',startDate:'',endDate:'',ruleName:'',deleted:false})
+const extraRules=ref([])
 const editingRuleKey=ref('')
 const periodOptions=[{value:'monthly',label:'毎月'},{value:'yearly',label:'毎年'},
  {value:'custom',label:'期間指定'},{value:'billing',label:'カード締め日基準'}]
@@ -41,13 +40,11 @@ const toExtraDraft=rule=>({ruleId:rule.ruleId,enabled:!!rule.enabled,ruleName:ru
  startDate:rule.startDate||'',endDate:rule.endDate||''})
 function resetAlertDraft(alerts){
  editingRuleKey.value=''
- alertEnabled.value=!!alerts.enabled
- lowerThreshold.value=alerts.lowerEnabled?String(alerts.lowerThresholdJpy):''
- upperThreshold.value=alerts.upperEnabled?String(alerts.upperThresholdJpy):''
- cycleStartMonth.value=Number(alerts.cycleStartMonth??10)
- cycleStartDay.value=Number(alerts.cycleStartDay??11)
- periodType.value=alerts.periodType||'yearly';startDate.value=alerts.startDate||'';endDate.value=alerts.endDate||''
- ruleName.value=alerts.ruleName||'';primaryDeleted.value=alerts.primaryDeleted===true;extraRules.value=(alerts.extraRules||[]).map(toExtraDraft)
+ primaryRule.value={enabled:!!alerts.enabled,lower:alerts.lowerEnabled?String(alerts.lowerThresholdJpy):'',
+  upper:alerts.upperEnabled?String(alerts.upperThresholdJpy):'',month:Number(alerts.cycleStartMonth??10),
+  day:Number(alerts.cycleStartDay??11),periodType:alerts.periodType||'yearly',startDate:alerts.startDate||'',
+  endDate:alerts.endDate||'',ruleName:alerts.ruleName||'',deleted:alerts.primaryDeleted===true}
+ extraRules.value=(alerts.extraRules||[]).map(toExtraDraft)
 }
 function addAlertRule(){
  if(!canAddCardAlertRule(alertDraft.value))return
@@ -56,16 +53,11 @@ function addAlertRule(){
   lower:'',upper:'',month:1,day:1,periodType:'custom',startDate:'',endDate:''})
  editingRuleKey.value=ruleId
 }
-function removeAlertRule(id){
- if(window.confirm('この通知ルールを削除しますか？')){
-  extraRules.value=extraRules.value.filter(rule=>rule.ruleId!==id)
-  editingRuleKey.value=''
- }
-}
-function deletePrimaryAlertRule(){
- if(saving.value||props.busy||editingRuleKey.value!=='primary')return
+function deleteEditingRule(){
+ if(saving.value||props.busy||!editingRuleKey.value)return
  if(!window.confirm('この通知ルールを削除しますか？削除後、このルールからの通知は停止します。'))return
- primaryDeleted.value=true
+ if(editingRuleKey.value==='primary')primaryRule.value.deleted=true
+ else extraRules.value=extraRules.value.filter(rule=>rule.ruleId!==editingRuleKey.value)
  editingRuleKey.value=''
 }
 const todayJst=()=>new Date(Date.now()+9*3600000).toISOString().slice(0,10)
@@ -103,17 +95,18 @@ const detailsDirty=computed(()=>{
 })
 const alertsAvailable=computed(()=>isEdit.value&&!isSpecial.value&&sourceType.value==='standard'&&
  statGroup.value==='card'&&props.alertSettings?.name===props.cardName&&!props.alertLoading&&!props.alertError)
-const alertDraft=computed(()=>creditCardAlertDraft({enabled:alertEnabled.value,lower:lowerThreshold.value,
- upper:upperThreshold.value,month:cycleStartMonth.value,day:cycleStartDay.value,
- periodType:periodType.value,startDate:startDate.value,endDate:endDate.value,ruleName:ruleName.value,
- primaryDeleted:primaryDeleted.value,
+const alertDraft=computed(()=>creditCardAlertDraft({enabled:primaryRule.value.enabled,lower:primaryRule.value.lower,
+ upper:primaryRule.value.upper,month:primaryRule.value.month,day:primaryRule.value.day,
+ periodType:primaryRule.value.periodType,startDate:primaryRule.value.startDate,endDate:primaryRule.value.endDate,
+ ruleName:primaryRule.value.ruleName,primaryDeleted:primaryRule.value.deleted,
  extraRules:extraRules.value.map(rule=>({ruleId:rule.ruleId,...creditCardAlertDraft(rule)}))}))
 // The editor manages configuration only. Actual totals belong in Card Usage.
 const ruleRows=computed(()=>cardRuleRows(alertDraft.value,closingDay.value))
 const liveRuleRows=computed(()=>sortCardRuleRows(ruleRows.value.filter(row=>row.status!=='ended')))
 const archivedRuleRows=computed(()=>sortCardRuleRows(ruleRows.value.filter(row=>row.status==='ended')))
 const canAddRule=computed(()=>canAddCardAlertRule(alertDraft.value))
-const editingExtra=computed(()=>extraRules.value.filter(rule=>rule.ruleId===editingRuleKey.value))
+const editingRule=computed(()=>editingRuleKey.value==='primary'?primaryRule.value:
+ extraRules.value.find(rule=>rule.ruleId===editingRuleKey.value)||null)
 function copyAlertRule(row){
  if(!canAddCardAlertRule(alertDraft.value))return
  const ruleId=crypto.randomUUID().replaceAll('-','')
@@ -126,10 +119,10 @@ function copyAlertRule(row){
 const alertValid=computed(()=>!alertsAvailable.value||validCreditCardAlertSettings(alertDraft.value))
 const alertDirty=computed(()=>alertsAvailable.value&&!sameCreditCardAlertSettings(props.alertSettings,alertDraft.value))
 const cycleRangeLabel=computed(()=>{
- const m=Number(cycleStartMonth.value),d=Number(cycleStartDay.value)
- if(periodType.value==='billing')return '締め日の翌日から翌月の締め日まで（自動更新）'
- if(periodType.value==='monthly')return '毎月 '+d+' 日開始（自動更新）'
- if(periodType.value==='custom')return '終了日まで集計（自動更新なし）'
+ const rule=primaryRule.value,m=Number(rule.month),d=Number(rule.day)
+ if(rule.periodType==='billing')return '締め日の翌日から翌月の締め日まで（自動更新）'
+ if(rule.periodType==='monthly')return '毎月 '+d+' 日開始（自動更新）'
+ if(rule.periodType==='custom')return '終了日まで集計（自動更新なし）'
  if(!validCreditCardAlertAnchor(m,d))return ''
  return '毎年 '+m+'/'+d+' 開始、翌年の開始日の前日まで'+(m===2&&d===29?'（平年は2/28開始）':'')
 })
@@ -364,70 +357,43 @@ onBeforeUnmount(()=>{
                     </div>
                   </details>
                 </template>
-                <template v-if="editingRuleKey==='primary'">
+                <template v-if="editingRuleKey&&editingRule">
                   <div class="card-alert-heading"><strong>通知ルールを編集</strong>
-                    <button type="button" class="card-alert-remove" :disabled="saving||busy" @click="deletePrimaryAlertRule">削除</button>
+                    <button type="button" class="card-alert-remove" :disabled="saving||busy" @click="deleteEditingRule">削除</button>
                   </div>
                   <label class="card-alert-toggle">
-                    <input v-model="alertEnabled" type="checkbox" :disabled="saving||busy||alertLoading" />
+                    <input v-model="editingRule.enabled" type="checkbox" :disabled="saving||busy||alertLoading" />
                     <span>通知を有効にする</span>
                   </label>
-                <label class="card-editor-field">
-                  <span>ルール名（任意）</span>
-                  <input v-model="ruleName" maxlength="60" placeholder="例：キャンペーン" :disabled="saving||busy" />
-                </label>
-                <label class="card-editor-field">
-                  <span>下限（下回ると通知・円）</span>
-                  <input v-model="lowerThreshold" type="number" min="1" max="100000000"
-                    inputmode="numeric" :disabled="saving||busy||alertLoading||!alertEnabled"
-                    placeholder="例：100000" />
-                </label>
-                <label class="card-editor-field">
-                  <span>上限（超えると通知・円）</span>
-                  <input v-model="upperThreshold" type="number" min="1" max="100000000"
-                    inputmode="numeric" :disabled="saving||busy||alertLoading||!alertEnabled"
-                    placeholder="例：300000" />
-                </label>
-                <label class="card-editor-field">
-                  <span>集計期間</span>
-                  <select v-model="periodType" :disabled="saving||busy">
-                    <option v-for="option in periodOptions" :key="option.value" :value="option.value">{{option.label}}</option>
-                  </select>
-                </label>
-                <div class="card-alert-cycle">
-                  <div v-if="periodType==='yearly'||periodType==='monthly'" class="card-alert-cycle-inputs">
-                    <label v-if="periodType==='yearly'">開始月 <input v-model.number="cycleStartMonth" type="number" min="1" max="12" :disabled="saving||busy" /></label>
-                    <label>開始日 <input v-model.number="cycleStartDay" type="number" min="1" max="31" :disabled="saving||busy" /></label>
-                  </div>
-                  <template v-if="periodType==='custom'">
-                    <label class="card-editor-field"><span>開始日</span><input v-model="startDate" type="date" :disabled="saving||busy" /></label>
-                    <label class="card-editor-field"><span>終了日</span><input v-model="endDate" type="date" :min="startDate||undefined" :disabled="saving||busy" /></label>
-                  </template>
-                  <small>{{cycleRangeLabel}}<template v-if="isEnded(alertDraft)"> ・ 終了済み</template></small>
-                </div>
-                </template>
-                <article v-for="rule in editingExtra" :key="rule.ruleId" class="card-alert-extra">
-                  <div class="card-alert-heading">
-                    <strong>通知ルールを編集</strong>
-                    <button type="button" class="card-alert-remove" :disabled="saving||busy" @click="removeAlertRule(rule.ruleId)">削除</button>
-                  </div>
-                  <label class="card-alert-toggle"><input v-model="rule.enabled" type="checkbox" :disabled="saving||busy" />通知を有効にする</label>
-                  <label class="card-editor-field"><span>ルール名（任意）</span><input v-model="rule.ruleName" maxlength="60" :disabled="saving||busy" /></label>
-                  <label class="card-editor-field"><span>下限（下回ると通知・円）</span><input v-model="rule.lower" type="number" min="1" max="100000000" inputmode="numeric" :disabled="saving||busy||!rule.enabled" /></label>
-                  <label class="card-editor-field"><span>上限（超えると通知・円）</span><input v-model="rule.upper" type="number" min="1" max="100000000" inputmode="numeric" :disabled="saving||busy||!rule.enabled" /></label>
-                  <label class="card-editor-field"><span>集計期間</span>
-                    <select v-model="rule.periodType" :disabled="saving||busy"><option v-for="option in periodOptions" :key="option.value" :value="option.value">{{option.label}}</option></select>
+                  <label class="card-editor-field"><span>ルール名（任意）</span>
+                    <input v-model="editingRule.ruleName" maxlength="60" placeholder="例：キャンペーン" :disabled="saving||busy" />
                   </label>
-                  <div v-if="rule.periodType==='yearly'||rule.periodType==='monthly'" class="card-alert-cycle-inputs">
-                    <label v-if="rule.periodType==='yearly'">開始月 <input v-model.number="rule.month" type="number" min="1" max="12" :disabled="saving||busy" /></label>
-                    <label>開始日 <input v-model.number="rule.day" type="number" min="1" max="31" :disabled="saving||busy" /></label>
+                  <label class="card-editor-field"><span>下限（下回ると通知・円）</span>
+                    <input v-model="editingRule.lower" type="number" min="1" max="100000000" inputmode="numeric"
+                      :disabled="saving||busy||alertLoading||!editingRule.enabled" placeholder="例：100000" />
+                  </label>
+                  <label class="card-editor-field"><span>上限（超えると通知・円）</span>
+                    <input v-model="editingRule.upper" type="number" min="1" max="100000000" inputmode="numeric"
+                      :disabled="saving||busy||alertLoading||!editingRule.enabled" placeholder="例：300000" />
+                  </label>
+                  <label class="card-editor-field"><span>集計期間</span>
+                    <select v-model="editingRule.periodType" :disabled="saving||busy">
+                      <option v-for="option in periodOptions" :key="option.value" :value="option.value">{{option.label}}</option>
+                    </select>
+                  </label>
+                  <div class="card-alert-cycle">
+                    <div v-if="editingRule.periodType==='yearly'||editingRule.periodType==='monthly'" class="card-alert-cycle-inputs">
+                      <label v-if="editingRule.periodType==='yearly'">開始月 <input v-model.number="editingRule.month" type="number" min="1" max="12" :disabled="saving||busy" /></label>
+                      <label>開始日 <input v-model.number="editingRule.day" type="number" min="1" max="31" :disabled="saving||busy" /></label>
+                    </div>
+                    <template v-if="editingRule.periodType==='custom'">
+                      <label class="card-editor-field"><span>開始日</span><input v-model="editingRule.startDate" type="date" :disabled="saving||busy" /></label>
+                      <label class="card-editor-field"><span>終了日</span><input v-model="editingRule.endDate" type="date" :min="editingRule.startDate||undefined" :disabled="saving||busy" /></label>
+                    </template>
+                    <small>{{editingRule.periodType==='custom'?'終了日まで集計（自動更新なし）':editingRule.periodType==='monthly'?'毎月 '+editingRule.day+' 日開始（自動更新）':editingRule.periodType==='billing'?'締め日の翌日から翌月の締め日まで（自動更新）':'毎年 '+editingRule.month+'/'+editingRule.day+' 開始（自動更新）'}}
+                      <template v-if="isEnded(editingRule)"> ・ 終了済み</template></small>
                   </div>
-                  <template v-if="rule.periodType==='custom'">
-                    <label class="card-editor-field"><span>開始日</span><input v-model="rule.startDate" type="date" :disabled="saving||busy" /></label>
-                    <label class="card-editor-field"><span>終了日</span><input v-model="rule.endDate" type="date" :min="rule.startDate||undefined" :disabled="saving||busy" /></label>
-                    <small v-if="isEnded(rule)" class="card-editor-hint">終了済み</small>
-                  </template>
-                </article>
+                </template>
                 <button type="button" v-if="!editingRuleKey" class="card-alert-add" :disabled="saving||busy||!canAddRule" @click="addAlertRule">＋ 通知ルールを追加</button>
                 <p v-if="!alertValid" role="alert" class="card-editor-error">金額・集計期間を確認してください。下限は上限より小さく、開始日は終了日以前にしてください。</p>
                 <small v-if="!canAddRule&&!editingRuleKey" class="card-editor-hint">未終了のルールは{{MAX_LIVE_CARD_ALERT_RULES}}件、全ルールは{{MAX_EXTRA_CARD_ALERT_RULES+1}}件までです。</small>

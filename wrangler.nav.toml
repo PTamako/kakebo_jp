@@ -8,6 +8,7 @@ name = "kakeibo-nav-sync"
 main = "workers/fund-nav-cron.js"
 compatibility_date = "2026-10-01"
 preview_urls = false
+workers_dev = false # Cron-only Worker; no public workers.dev endpoint.
 
 [triggers]
 crons = ["30 15 * * *", "30 10 * * *"]

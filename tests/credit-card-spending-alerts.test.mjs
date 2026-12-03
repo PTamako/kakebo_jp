@@ -26,6 +26,7 @@ function fixture(t){
  sqlite.exec("INSERT INTO payment_sources(name,closing_day) VALUES('楽天カード',10),('新カード',NULL),('現金',NULL);")
  sqlite.prepare('INSERT INTO family_legacy_owner_claims VALUES(?,?,?,?)').run('payment_source','楽天カード','household',owner)
  sqlite.exec(readFileSync(new URL('../migrations/0113_credit_card_spending_alerts.sql',import.meta.url),'utf8'))
+ sqlite.exec(readFileSync(new URL('../migrations/0114_credit_card_alert_periods.sql',import.meta.url),'utf8'))
  const queries=[]
  const db={prepare(sql){
   queries.push(sql);const statement=sqlite.prepare(sql)
@@ -284,7 +285,7 @@ function editor(initial={}){
  const api=new Function('props','computed','ref','defineEmits','creditCardAlertDefaults','creditCardAlertDraft',
   'validCreditCardAlertSettings','sameCreditCardAlertSettings','validCreditCardAlertAnchor','validPaymentSourceName',
   body+'\n'+save+`\nresetDraft();return {save,alertEnabled,lowerThreshold,upperThreshold,dirty,alertValid,name,
-   alertDraft,alertDirty,sourceType,statGroup};`)(props,f=>({get value(){return f()}}),value=>({value}),()=>()=>{},
+   alertDraft,alertDirty,sourceType,statGroup,periodType,startDate,endDate,extraRules,addAlertRule};`)(props,f=>({get value(){return f()}}),value=>({value}),()=>()=>{},
   creditCardAlertDefaults,creditCardAlertDraft,validCreditCardAlertSettings,sameCreditCardAlertSettings,
   (month,day)=>!!cardSpendingPeriod('2026-12-02',month,day),validPaymentSourceName)
  return {api,records,props}
@@ -315,4 +316,44 @@ test('actual editor setup: invalid numbers and duplicate submit never invoke a s
  api.lowerThreshold.value='100000'
  let release;props.onSave=value=>{records.push(value);return new Promise(resolve=>release=resolve)}
  const pending=api.save();await api.save();assert.equal(records.length,1);release();await pending
+})
+
+test('custom and billing rules use independent inclusive totals and retain stable identities',async t=>{
+ const f=fixture(t)
+ const custom=creditCardAlertDraft({enabled:true,lower:'',upper:'44500',month:1,day:1,
+  periodType:'custom',startDate:'2026-11-16',endDate:'2026-12-15',ruleName:'キャンペーン'})
+ const next=creditCardAlertDraft({enabled:true,lower:'100000',upper:'',month:1,day:16,
+  periodType:'monthly',ruleName:'月間'})
+ const multiple={...custom,extraRules:[{...next,ruleId:'a'.repeat(32)}]}
+ assert.equal((await f.post(multiple)).status,200)
+ const saved=await (await f.get()).json()
+ assert.equal(saved.periodType,'custom');assert.equal(saved.extraRules.length,1)
+ const insert=f.sqlite.prepare('INSERT INTO entries(payment_source,date,type,amount) VALUES(?,?,?,?)')
+ for(const [date,amount] of [['2026-11-15',9999],['2026-11-16',25000],['2026-12-15',20000],['2026-12-16',9000]])
+  insert.run('楽天カード',date,'expense',amount)
+ const first=await (await f.snapshot({day:'2026-12-15'})).json()
+ assert.equal(first.items.length,2)
+ assert.ok(first.items.every(x=>x.amount===45000))
+ const nextDay=await (await f.snapshot({day:'2026-12-16'})).json()
+ assert.equal(nextDay.items.length,3)
+ assert.equal(nextDay.items.find(x=>x.periodType==='custom').amount,45000)
+ assert.equal(nextDay.items.find(x=>x.periodType==='monthly'&&x.periodStart==='2026-12-16').amount,9000)
+ assert.equal(first.items.find(x=>x.periodType==='custom').alertId,nextDay.items.find(x=>x.periodType==='custom').alertId)
+ assert.equal((await (await f.snapshot({day:'2026-12-23'})).json()).items.some(x=>x.periodType==='custom'),false)
+ assert.equal((await f.post({...multiple,extraRules:[multiple.extraRules[0],multiple.extraRules[0]]},1)).status,400)
+})
+
+test('editor saves custom dates and independent extra rules without modifying existing card metadata',async()=>{
+ const {api,records}=editor()
+ api.alertEnabled.value=true
+ api.periodType.value='custom';api.startDate.value='2026-11-16';api.endDate.value='2026-12-15'
+ api.lowerThreshold.value='';api.upperThreshold.value='44500'
+ api.addAlertRule()
+ const rule=api.extraRules.value[0];rule.periodType='billing';rule.lower='100000'
+ assert.equal(api.alertValid.value,true)
+ await api.save()
+ assert.equal(records.length,1)
+ assert.equal(records[0].detailsChanged,false)
+ assert.equal(records[0].alertSettings.periodType,'custom')
+ assert.equal(records[0].alertSettings.extraRules[0].periodType,'billing')
 })

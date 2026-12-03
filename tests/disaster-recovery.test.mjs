@@ -108,7 +108,10 @@ test('full finance schema, identity ownership, approvals, retired zero rows, seq
    assert.equal(db.prepare('SELECT deleted FROM receipt_r2_state WHERE entry_id=7').get().deleted,1)
    assert.equal(db.prepare('SELECT seq FROM sqlite_sequence WHERE name=?').get('entries').seq,80)
    assert.throws(()=>db.exec('DELETE FROM future_finance_audit'),/immutable/)
-   assert.equal(db.prepare("SELECT COUNT(*) n FROM sqlite_schema WHERE type='trigger'").get().n,343)
+   // Compare the entire trigger inventory, including newly added owner guards.
+   const triggers=database=>database.prepare("SELECT name,sql FROM sqlite_schema WHERE type='trigger' ORDER BY name").all()
+   assert.deepEqual(triggers(db),triggers(f.k))
+   assert.ok(triggers(db).some(row=>row.name==='trg_credit_card_spending_alert_config_owner'))
    assert.equal(db.prepare('PRAGMA user_version').get().user_version,113)
    assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(),[])
   }finally{db.close()}

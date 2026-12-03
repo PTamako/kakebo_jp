@@ -30,10 +30,10 @@ const current=computed(()=>sortCardRuleRows(rows.value.filter(row=>row.status!==
 const archived=computed(()=>sortCardRuleRows(rows.value.filter(row=>row.status==='ended')))
 </script>
 <template>
- <section v-if="active&&(loading||error||rows.length)" class="card-rule-usage" aria-label="通知ルール別利用額">
-  <h3>通知ルール別利用額</h3>
+ <section v-if="active&&card" class="card-rule-usage" aria-label="通知ルール別利用額">
   <p v-if="loading" role="status">集計中…</p>
   <div v-else-if="error" class="card-rule-usage-error"><p role="status">利用額を取得できません。</p><button type="button" @click="refresh">再読込</button></div>
+  <p v-else-if="!rows.length" role="status">通知ルールは設定されていません。</p>
   <template v-else>
    <div v-for="row in current" :key="row.key" class="card-rule-usage-row">
     <div class="card-rule-usage-top"><strong>{{row.name}}</strong><small>{{CARD_RULE_STATUS_LABELS[row.status]}}</small></div>
@@ -62,7 +62,6 @@ const archived=computed(()=>sortCardRuleRows(rows.value.filter(row=>row.status==
 </template>
 <style scoped>
 .card-rule-usage{display:grid;grid-template-columns:minmax(0,1fr);min-width:0;gap:8px;padding:12px 0 0;border-top:1px solid var(--line);color:var(--ink);font-size:13px}
-.card-rule-usage h3{font-size:14px;margin:0}
 .card-rule-usage-row{display:grid;grid-template-columns:minmax(0,1fr);gap:5px;min-width:0;border:1px solid var(--line);background:var(--paper);border-radius:11px;padding:10px}
 .card-rule-usage-top{display:flex;align-items:baseline;justify-content:space-between;gap:6px;min-width:0;flex-wrap:wrap}
 .card-rule-usage-top strong{overflow-wrap:anywhere;min-width:0}

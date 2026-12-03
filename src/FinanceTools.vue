@@ -771,6 +771,17 @@ async function togglePlanEnabled(item) {
   finally{recurringBusy.value=false}
 }
 const bill = ref({name:'',month:new Date().toLocaleDateString('sv-SE').slice(0,7)})
+const cardUsageSheet=ref(''),ruleUsageCard=ref('')
+const ruleUsageCards=computed(()=>creditCardSources.value.filter(name=>!props.paymentSourceMeta[name]?.is_archived&&(props.paymentSourceMeta[name]?.stat_group||'card')==='card'&&!['現金','その他','其他','ポイント還元'].includes(name)))
+watch(ruleUsageCards,cards=>{if(ruleUsageCard.value&&!cards.includes(ruleUsageCard.value))ruleUsageCard.value=''})
+function openCardUsage(kind){
+ if(props.memberView||!props.active||managementTab.value!=='cards'||!['monthly','rules'].includes(kind))return
+ if(kind==='rules'&&!ruleUsageCard.value&&ruleUsageCards.value.includes(bill.value.name))ruleUsageCard.value=bill.value.name
+ if(kind==='monthly'&&!bill.value.name&&creditCardSources.value.includes(ruleUsageCard.value))bill.value.name=ruleUsageCard.value
+ cardUsageSheet.value=kind
+}
+function closeCardUsage(){cardUsageSheet.value=''}
+watch([()=>props.active,()=>props.memberView,managementTab],([active,member,tab])=>{if(!active||member||tab!=='cards')closeCardUsage()})
 // A source reclassified as prepaid must disappear from credit-card billing immediately.
 watch(creditCardSources, sources => {
   if (bill.value.name && !sources.includes(bill.value.name)) bill.value.name = ''
@@ -1638,6 +1649,7 @@ function viewCardBillDetails() {
   if (!isCreditCard(bill.value.name) || !period || !/^\d{4}-(0[1-9]|1[0-2])$/.test(bill.value.month)) return
   // Send exact billing dates. The ledger must apply the same inclusion rules
   // as cardTotal (card purchases plus card-funded asset transfers).
+  closeCardUsage()
   emit('open-card-bill-details', {
     name: bill.value.name, month: bill.value.month, start: period.start, end: period.end
   })
@@ -1866,33 +1878,50 @@ function onCardRemove(value){
   </section>
   <article v-show="managementTab === 'cards'" class="finance-panel card-billing-panel">
     <h2>カード別利用額</h2>
-    <CardUsageSummaryFields :card="bill.name" :month="bill.month"
-      :card-options="[{value:'',label:'カードを選択'},...creditCardSources.map(source=>({value:source,label:source+(props.paymentSourceMeta[source]?.is_archived?'（アーカイブ済み）':'')}))]"
-      :amount="loaded && bill.name && cardPeriod ? yen(cardTotal) : '—'"
-      @update:card="bill.name=$event" @update:month="bill.month=$event" />
-    <p v-if="!loaded">全明細を更新してください。</p>
-    <p v-else-if="bill.name && cardPeriod" class="card-billing-period">{{cardPeriod.start}} ～ {{cardPeriod.end}} · {{cardTransactions.length}}件（資産移動・ポイント還元を含む）</p>
-    <CardAlertUsagePanel v-if="bill.name&&isCreditCard(bill.name)&&!props.paymentSourceMeta[bill.name]?.is_archived&&(props.paymentSourceMeta[bill.name]?.stat_group||'card')==='card'"
-      :card="bill.name" :closing-day="closingDayFor(bill.name)" :active="props.active&&managementTab==='cards'&&!props.memberView"
-      :api="props.api" :refresh-key="props.ledgerRevision+':'+cardAlertUsageRefresh+':'+(lastLoadedAt?.getTime()||0)" />
-    <p v-if="selectedSavedBillStale" class="card-billing-period" role="status">保存済みの請求額と現在のD1明細・締め期間に差があります。再計算して保存してください。</p>
-    <div v-if="bill.name" class="card-billing-actions">
-      <button type="button" class="card-billing-save" :disabled="!settingsReady || !loaded || !isCreditCard(bill.name) || !cardPeriod" @click="saveCardBill">この月の利用額を保存</button>
-      <button type="button" class="card-billing-detail" :disabled="!settingsReady || !isCreditCard(bill.name) || !cardPeriod" @click="viewCardBillDetails">明細を見る</button>
+    <div class="card-usage-launchers">
+      <button type="button" aria-haspopup="dialog" :aria-expanded="cardUsageSheet==='monthly'" @click="openCardUsage('monthly')">月別利用額<span aria-hidden="true">›</span></button>
+      <button type="button" aria-haspopup="dialog" :aria-expanded="cardUsageSheet==='rules'" @click="openCardUsage('rules')">ルール別利用額<span aria-hidden="true">›</span></button>
     </div>
-    <div v-if="selectedSavedBill" class="finance-saved-bill">
-      <div class="finance-saved-bill-text"><span class="finance-saved-bill-caption">保存済みの請求額 · {{selectedSavedBill.month}}</span><strong>{{yen(selectedSavedBill.total)}}</strong><span v-if="savedBillDifference !== null" role="status">{{selectedSavedBillStale ? '現在の明細との差額：'+yen(savedBillDifference)+'（更新が必要）' : '現在の明細と一致'}}</span></div>
-      <button type="button" class="finance-compact-action" @click="removeCardBill(selectedSavedBill)" :aria-label="selectedSavedBill.month+' の保存済み請求額を削除'">削除</button>
-    </div>
-    <details v-if="bill.name && cardBillHistory.length" class="finance-bill-history">
-      <summary>過去の保存済み請求 <span>{{cardBillHistory.length}}件</span></summary>
-      <div class="finance-bill-history-scroll">
-        <div v-for="record in cardBillHistory" :key="record.name+'-'+record.month" class="finance-row finance-bill-history-row">
-          <span>{{record.month}} · {{yen(record.total)}}<span v-if="record.stale"> · 要再計算</span></span>
-          <button type="button" class="finance-compact-action" @click="removeCardBill(record)" :aria-label="record.name+' '+record.month+' の請求額を削除'">削除</button>
+    <RecurringFormSheet :open="!!cardUsageSheet && props.active && managementTab==='cards' && !props.memberView"
+      :title="cardUsageSheet==='rules'?'ルール別利用額':'月別利用額'" @close="closeCardUsage">
+      <div v-if="cardUsageSheet==='monthly'" class="finance-panel card-billing-sheet-content">
+        <CardUsageSummaryFields :card="bill.name" :month="bill.month"
+          :card-options="[{value:'',label:'カードを選択'},...creditCardSources.map(source=>({value:source,label:source+(props.paymentSourceMeta[source]?.is_archived?'（アーカイブ済み）':'')}))]"
+          :amount="loaded && bill.name && cardPeriod ? yen(cardTotal) : '—'"
+          @update:card="bill.name=$event" @update:month="bill.month=$event" />
+        <p v-if="!loaded">全明細を更新してください。</p>
+        <p v-else-if="bill.name && cardPeriod" class="card-billing-period">{{cardPeriod.start}} ～ {{cardPeriod.end}} · {{cardTransactions.length}}件（資産移動・ポイント還元を含む）</p>
+        <p v-if="selectedSavedBillStale" class="card-billing-period" role="status">保存済みの請求額と現在のD1明細・締め期間に差があります。再計算して保存してください。</p>
+        <div v-if="bill.name" class="card-billing-actions">
+          <button type="button" class="card-billing-save" :disabled="!settingsReady || !loaded || !isCreditCard(bill.name) || !cardPeriod" @click="saveCardBill">この月の利用額を保存</button>
+          <button type="button" class="card-billing-detail" :disabled="!settingsReady || !isCreditCard(bill.name) || !cardPeriod" @click="viewCardBillDetails">明細を見る</button>
         </div>
+        <div v-if="selectedSavedBill" class="finance-saved-bill">
+          <div class="finance-saved-bill-text"><span class="finance-saved-bill-caption">保存済みの請求額 · {{selectedSavedBill.month}}</span><strong>{{yen(selectedSavedBill.total)}}</strong><span v-if="savedBillDifference !== null" role="status">{{selectedSavedBillStale ? '現在の明細との差額：'+yen(savedBillDifference)+'（更新が必要）' : '現在の明細と一致'}}</span></div>
+          <button type="button" class="finance-compact-action" @click="removeCardBill(selectedSavedBill)" :aria-label="selectedSavedBill.month+' の保存済み請求額を削除'">削除</button>
+        </div>
+        <details v-if="bill.name && cardBillHistory.length" class="finance-bill-history">
+          <summary>過去の保存済み請求 <span>{{cardBillHistory.length}}件</span></summary>
+          <div class="finance-bill-history-scroll">
+            <div v-for="record in cardBillHistory" :key="record.name+'-'+record.month" class="finance-row finance-bill-history-row">
+              <span>{{record.month}} · {{yen(record.total)}}<span v-if="record.stale"> · 要再計算</span></span>
+              <button type="button" class="finance-compact-action" @click="removeCardBill(record)" :aria-label="record.name+' '+record.month+' の請求額を削除'">削除</button>
+            </div>
+          </div>
+        </details>
       </div>
-    </details>
+      <div v-else-if="cardUsageSheet==='rules'" class="card-billing-sheet-content">
+        <label class="card-rule-card-select">
+          <span>カード</span>
+          <MobileChoiceSheet :model-value="ruleUsageCard" label="カード名"
+            :options="[{value:'',label:'カードを選択'},...ruleUsageCards.map(name=>({value:name,label:name}))]"
+            @update:model-value="ruleUsageCard=$event" />
+        </label>
+        <CardAlertUsagePanel v-if="ruleUsageCard&&ruleUsageCards.includes(ruleUsageCard)"
+          :card="ruleUsageCard" :closing-day="closingDayFor(ruleUsageCard)" :active="props.active&&cardUsageSheet==='rules'"
+          :api="props.api" :refresh-key="props.ledgerRevision+':'+cardAlertUsageRefresh+':'+(lastLoadedAt?.getTime()||0)" />
+      </div>
+    </RecurringFormSheet>
   </article>
   
   
@@ -2431,6 +2460,17 @@ function onCardRemove(value){
 </style>
 
 <style scoped>
+/* The management screen only contains two compact entry points. The existing
+   bottom sheet owns scroll locking, focus restoration and theme inheritance. */
+.card-usage-launchers{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;min-width:0}
+.card-usage-launchers button{display:flex;align-items:center;justify-content:space-between;gap:4px;min-width:0;min-height:44px;padding:9px 10px;border:1px solid var(--line);border-radius:10px;background:var(--card);color:var(--ink);font-size:clamp(11px,3.2vw,13px);font-weight:700;text-align:left;white-space:nowrap}
+.card-usage-launchers button span{flex:none;color:var(--muted);font-size:17px;line-height:1}
+.card-billing-sheet-content{display:grid;grid-template-columns:minmax(0,1fr);gap:12px;min-width:0;width:100%;max-width:100%;box-sizing:border-box;padding:0!important;background:transparent;border:0!important;box-shadow:none}
+.card-billing-sheet-content p{margin:0}
+.card-rule-card-select{display:grid;gap:6px;min-width:0;font-size:12px;color:var(--muted)}
+.card-rule-card-select :deep(.mobile-choice-trigger){box-sizing:border-box;width:100%;min-width:0;max-width:100%}
+.card-billing-sheet-content .finance-compact-action{min-height:44px;flex:none;padding:6px 10px;border:1px solid var(--line);border-radius:8px;background:var(--card);color:var(--ink);font-size:12px}
+.card-billing-sheet-content button:disabled{opacity:.55}
 /* Mobile: card selector is full width; closing month and usage share a row. */
 @media (max-width: 520px) {
   .card-billing-fields {
@@ -2445,11 +2485,11 @@ function onCardRemove(value){
   .card-billing-fields .card-closing-month {min-width:0;padding-inline:5px!important;font-size:14px!important}
   .card-billing-fields .card-usage-total {font-size:15px;padding-inline:10px}
 }
-.card-billing-panel .card-billing-period{font-size:12px;color:var(--muted);line-height:1.45}
-.card-billing-panel .card-billing-actions{display:grid;grid-template-columns:minmax(0,3fr) minmax(0,2fr);gap:8px;width:100%;min-width:0}
-.card-billing-panel .card-billing-actions button{min-width:0;width:100%;min-height:44px;padding:10px 6px;font-size:clamp(11px,3.3vw,13px);font-weight:700;white-space:nowrap;border-radius:10px}
-.card-billing-panel .card-billing-actions .card-billing-detail{background:var(--card);color:var(--blue-dark);border:1px solid var(--line)}
-.card-billing-panel .card-billing-actions .card-billing-save{background:var(--blue);color:white;border:1px solid transparent}
+.card-billing-sheet-content .card-billing-period{font-size:12px;color:var(--muted);line-height:1.45}
+.card-billing-sheet-content .card-billing-actions{display:grid;grid-template-columns:minmax(0,3fr) minmax(0,2fr);gap:8px;width:100%;min-width:0}
+.card-billing-sheet-content .card-billing-actions button{min-width:0;width:100%;min-height:44px;padding:10px 6px;font-size:clamp(11px,3.3vw,13px);font-weight:700;white-space:nowrap;border-radius:10px}
+.card-billing-sheet-content .card-billing-actions .card-billing-detail{background:var(--card);color:var(--blue-dark);border:1px solid var(--line)}
+.card-billing-sheet-content .card-billing-actions .card-billing-save{background:var(--blue);color:white;border:1px solid transparent}
 .finance-panel .backup-password-label{display:grid;gap:6px;min-width:0;color:var(--muted)}
 .finance-panel .backup-password-label input{display:block;width:100%;min-width:0;box-sizing:border-box;min-height:44px;padding:0 12px;border:1px solid var(--line);border-radius:10px;background:var(--card);color:var(--ink)}
 .backup-receipt-group{display:grid;gap:8px;min-width:0;padding-top:12px;border-top:1px solid var(--line)}

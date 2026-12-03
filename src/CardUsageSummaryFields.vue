@@ -86,20 +86,31 @@ const emit=defineEmits(['update:card','update:month'])
  font-variant-numeric:tabular-nums;
 }
 .card-usage-summary-month input{
- display:inline-flex;
+ display:inline-flex!important;
  align-items:center;
  -webkit-appearance:none;
  appearance:none;
  width:100%!important;
  min-width:0!important;
  max-width:100%!important;
- padding-inline:8px!important;
+ padding:0 8px!important;
  overflow:hidden;
 }
 .card-usage-summary-month input::-webkit-date-and-time-value{
+ display:inline-flex!important;
+ align-items:center!important;
  min-width:0;
  max-width:100%;
+ margin:0;
+ padding:0;
  text-align:left;
+}
+.card-usage-summary-month input::-webkit-datetime-edit,
+.card-usage-summary-month input::-webkit-datetime-edit-fields-wrapper{
+ display:inline-flex;
+ align-items:center;
+ min-width:0;
+ padding:0;
 }
 .card-usage-summary-month input::-webkit-calendar-picker-indicator{
  flex:none;

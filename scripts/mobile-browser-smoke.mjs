@@ -490,11 +490,22 @@ try{
       await cardEditor.getByRole('button',{name:'閉じる'}).click()
       await cardEditor.waitFor({state:'hidden'})
       const usage=page.locator('.card-billing-panel')
-      await usage.locator('.card-usage-summary-card .mobile-choice-trigger').click()
+      assert.equal(await usage.locator('.card-usage-summary,.card-rule-usage').count(),0)
+      const launcherLayout=await usage.locator('.card-usage-launchers').evaluate(el=>{
+        const boxes=[...el.querySelectorAll('button')].map(x=>x.getBoundingClientRect())
+        return {count:boxes.length,sameRow:Math.abs(boxes[0].top-boxes[1].top)<2,
+         touchSafe:boxes.every(b=>b.height>=44),fit:boxes.at(-1).right<=el.getBoundingClientRect().right+1}
+      })
+      assert.deepEqual(launcherLayout,{count:2,sameRow:true,touchSafe:true,fit:true})
+      await usage.getByRole('button',{name:'ルール別利用額',exact:true}).click()
+      const rulesSheet=page.getByRole('dialog',{name:'ルール別利用額',exact:true})
+      await rulesSheet.waitFor()
+      assert.equal(await rulesSheet.locator('input[type=month]').count(),0)
+      await rulesSheet.locator('.card-rule-card-select .mobile-choice-trigger').click()
       const usagePicker=page.getByRole('dialog',{name:'カード名'})
       await usagePicker.getByRole('searchbox').fill('通知テストカード修正')
       await usagePicker.getByRole('option',{name:'通知テストカード修正',exact:true}).click()
-      const ruleUsage=usage.locator('.card-rule-usage')
+      const ruleUsage=rulesSheet.locator('.card-rule-usage')
       await ruleUsage.getByText('¥18,000',{exact:true}).waitFor()
       assert.ok((await ruleUsage.textContent()).includes('開始前'))
       const archived=ruleUsage.locator('.card-rule-usage-archive')
@@ -502,9 +513,10 @@ try{
       await archived.locator('summary').click()
       await archived.getByText('¥32,000',{exact:true}).waitFor()
       assert.ok(await ruleUsage.evaluate(el=>el.scrollWidth-el.clientWidth)<=2)
-      // Return billing selector to blank so existing layout assertions remain stable.
-      await usage.locator('.card-usage-summary-card .mobile-choice-trigger').click()
-      await page.getByRole('dialog',{name:'カード名'}).getByRole('option',{name:'カードを選択',exact:true}).click()
+      await rulesSheet.getByRole('button',{name:'フォームを閉じる'}).click()
+      await rulesSheet.waitFor({state:'hidden'})
+      assert.equal(await page.evaluate(()=>document.body.style.overflow),'')
+      assert.equal(await usage.locator('.card-rule-usage').count(),0)
     }catch(error){
       const ui=await page.evaluate(()=>({
         picker:document.querySelector('.card-main-controls .mobile-choice-trigger')?.textContent?.trim(),
@@ -533,12 +545,16 @@ try{
     assert.equal(cardAdds[0].sourceType,'prepaid')
     assert.equal(await page.evaluate(()=>document.body.style.overflow),'','Card sheets must unlock scroll after save')
     assert.ok(Math.abs((await panel.evaluate(el=>el.getBoundingClientRect().height))-heightBefore)<2)
-    await assertNativeTemporalLayout(page.locator('.card-billing-panel .card-usage-summary-month input[type=month]'),'締め月',width)
+    await page.locator('.card-billing-panel').getByRole('button',{name:'月別利用額',exact:true}).click()
+    const monthlySheet=page.getByRole('dialog',{name:'月別利用額',exact:true})
+    await monthlySheet.waitFor()
+    assert.equal(await monthlySheet.locator('.card-rule-usage').count(),0)
+    await assertNativeTemporalLayout(monthlySheet.locator('.card-usage-summary-month input[type=month]'),'締め月',width)
 
     // Regression for the owner's ORIGINAL card layout. The shared controls must
     // fit within their two grid cells without the month input overflowing into
     // the adjacent usage amount on any supported iPhone viewport.
-    const usageLayout=await page.locator('.card-billing-panel .card-usage-summary').evaluate(el=>{
+    const usageLayout=await monthlySheet.locator('.card-usage-summary').evaluate(el=>{
       const month=el.querySelector('.card-usage-summary-month input').getBoundingClientRect()
       const amount=el.querySelector('.card-usage-summary-amount output').getBoundingClientRect()
       const grid=el.getBoundingClientRect()
@@ -552,7 +568,16 @@ try{
       'Card month must not overlap the usage amount at '+width+'px: '+JSON.stringify(usageLayout))
     assert.ok(usageLayout.amountRight<=usageLayout.gridRight+1,
       'Usage amount must stay inside the original card width at '+width+'px: '+JSON.stringify(usageLayout))
-
+    // Native selector opens above the parent sheet; closing it must retain
+    // the parent scroll lock and the selected monthly card.
+    await monthlySheet.locator('.card-usage-summary-card .mobile-choice-trigger').click()
+    await page.getByRole('dialog',{name:'カード名'}).getByRole('option',{name:'通知テストカード修正',exact:true}).click()
+    await monthlySheet.getByRole('button',{name:'この月の利用額を保存'}).waitFor()
+    assert.equal(await page.evaluate(()=>document.body.style.overflow),'hidden')
+    await monthlySheet.getByRole('button',{name:'フォームを閉じる'}).click()
+    await monthlySheet.waitFor({state:'hidden'})
+    assert.equal(await page.evaluate(()=>document.body.style.overflow),'')
+    assert.equal(await page.locator('.card-billing-panel .card-usage-summary').count(),0)
 
     // Fixed-expense search spans the panel width and all three statuses stay on one row.
     await page.locator('.finance-section-tabs').getByRole('button',{name:'固定費'}).click()

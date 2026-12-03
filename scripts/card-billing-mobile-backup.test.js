@@ -39,3 +39,14 @@ test('image ZIP save is beside ledger JSON backup; original shared privacy contr
   assert.match(source,/await listReceiptImagesForExport\(\)/)
   assert.match(source,/document\.body\.appendChild\(a\)/)
 })
+
+test('card usage opens independent monthly and rule bottom sheets from two compact buttons',()=>{
+ assert.match(billing,/card-usage-launchers/)
+ assert.match(billing,/openCardUsage\('monthly'\)/)
+ assert.match(billing,/openCardUsage\('rules'\)/)
+ assert.match(billing,/<RecurringFormSheet :open="!!cardUsageSheet/)
+ assert.match(billing,/v-if="cardUsageSheet==='monthly'"/)
+ assert.match(billing,/v-else-if="cardUsageSheet==='rules'"/)
+ assert.match(billing,/:card="ruleUsageCard"/)
+ assert.match(source,/function closeCardUsage\(\)\{cardUsageSheet.value=''\}/)
+})

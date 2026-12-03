@@ -1,13 +1,43 @@
 // Shared by the editor and the owner-only API so disabled preferences round-trip.
+import {ALERT_PERIOD_TYPES,validAlertDate} from './card-alert-periods.js'
+const cleanText=(s,max)=>typeof s==='string'&&s.length<=max&&!/[\x00-\x1f]/.test(s)
+export const MAX_EXTRA_CARD_ALERT_RULES=9
+export const defaultCardAlertPeriodConfig=()=>({periodType:'yearly',startDate:'',endDate:'',ruleName:'',paymentNote:'',extraRules:[]})
+export function cardAlertPeriodConfig(value={}){
+ return {periodType:value.periodType??'yearly',startDate:value.startDate??'',endDate:value.endDate??'',
+  ruleName:value.ruleName??'',paymentNote:value.paymentNote??'',extraRules:value.extraRules??[]}
+}
+export function parseCardAlertPeriodConfig(raw){
+ if(raw==null)return defaultCardAlertPeriodConfig()
+ const value=JSON.parse(raw)
+ if(!value||typeof value!=='object'||Array.isArray(value))throw Error('invalid_credit_card_alert_config')
+ return cardAlertPeriodConfig(value)
+}
+export function cardAlertRuleSettings(value){
+ return {enabled:value.enabled,lowerEnabled:value.lowerEnabled,lowerThresholdJpy:value.lowerThresholdJpy,
+  upperEnabled:value.upperEnabled,upperThresholdJpy:value.upperThresholdJpy,
+  cycleStartMonth:value.cycleStartMonth,cycleStartDay:value.cycleStartDay,...cardAlertPeriodConfig(value),extraRules:[]}
+}
+const validPeriod=value=>{
+ const cfg=cardAlertPeriodConfig(value)
+ return ALERT_PERIOD_TYPES.includes(cfg.periodType)&&cleanText(cfg.ruleName,60)&&cleanText(cfg.paymentNote,80)&&
+  typeof cfg.startDate==='string'&&typeof cfg.endDate==='string'&&
+  (cfg.periodType==='custom'?validAlertDate(cfg.startDate)&&validAlertDate(cfg.endDate)&&cfg.startDate<=cfg.endDate&&
+   Date.parse(cfg.endDate)-Date.parse(cfg.startDate)<=3659*86400000:cfg.startDate===''&&cfg.endDate==='')&&
+  (cfg.periodType==='yearly'?validCreditCardAlertAnchor(value.cycleStartMonth,value.cycleStartDay):
+   Number.isInteger(value.cycleStartMonth)&&value.cycleStartMonth>=1&&value.cycleStartMonth<=12&&
+   Number.isInteger(value.cycleStartDay)&&value.cycleStartDay>=1&&value.cycleStartDay<=31)
+}
+
 export const validPaymentSourceName=name=>typeof name==='string'&&name.trim().length>0&&
  name.length<=80&&!/[\x00-\x1f]/.test(name)
 const amountOK=n=>Number.isSafeInteger(n)&&n>=0&&n<=100000000
 export const creditCardAlertDefaults=()=>({enabled:false,lowerEnabled:true,
  lowerThresholdJpy:100000,upperEnabled:true,upperThresholdJpy:300000,
- cycleStartMonth:10,cycleStartDay:11,version:0})
+ cycleStartMonth:10,cycleStartDay:11,version:0,...defaultCardAlertPeriodConfig()})
 export const validCreditCardAlertAnchor=(month,day)=>Number.isInteger(month)&&month>=1&&month<=12&&
  Number.isInteger(day)&&day>=1&&day<=[31,29,31,30,31,30,31,31,30,31,30,31][month-1]
-export function validCreditCardAlertSettings(value){
+function validCreditCardAlertRule(value){
  return !!value&&typeof value==='object'&&!Array.isArray(value)&&typeof value.enabled==='boolean'&&
   typeof value.lowerEnabled==='boolean'&&typeof value.upperEnabled==='boolean'&&
   amountOK(value.lowerThresholdJpy)&&amountOK(value.upperThresholdJpy)&&
@@ -15,16 +45,26 @@ export function validCreditCardAlertSettings(value){
   (value.upperEnabled?value.upperThresholdJpy>0:value.upperThresholdJpy===0)&&
   (!value.enabled||value.lowerEnabled||value.upperEnabled)&&
   (!value.lowerEnabled||!value.upperEnabled||value.lowerThresholdJpy<value.upperThresholdJpy)&&
-  validCreditCardAlertAnchor(value.cycleStartMonth,value.cycleStartDay)
+  validPeriod(value)
+}
+export function validCreditCardAlertSettings(value){
+ if(!validCreditCardAlertRule(value))return false
+ const rules=cardAlertPeriodConfig(value).extraRules
+ return Array.isArray(rules)&&rules.length<=MAX_EXTRA_CARD_ALERT_RULES&&
+  rules.every(rule=>validCreditCardAlertRule(rule)&&/^[a-f0-9]{32}$/.test(rule.ruleId||'')&&
+   (rule.extraRules===undefined||(Array.isArray(rule.extraRules)&&!rule.extraRules.length)))&&
+  new Set(rules.map(rule=>rule.ruleId)).size===rules.length
 }
 export const creditCardAlertFields=['enabled','lowerEnabled','lowerThresholdJpy','upperEnabled',
  'upperThresholdJpy','cycleStartMonth','cycleStartDay']
-export const sameCreditCardAlertSettings=(a,b)=>!!a&&!!b&&creditCardAlertFields.every(key=>a[key]===b[key])
-export function creditCardAlertDraft({enabled,lower,upper,month,day}){
+export const sameCreditCardAlertSettings=(a,b)=>!!a&&!!b&&creditCardAlertFields.every(key=>a[key]===b[key])&&
+ JSON.stringify(cardAlertPeriodConfig(a))===JSON.stringify(cardAlertPeriodConfig(b))
+export function creditCardAlertDraft({enabled,lower,upper,month,day,periodType='yearly',startDate='',endDate='',ruleName='',paymentNote='',extraRules=[]}){
  const lowerSet=String(lower).trim()!=='',upperSet=String(upper).trim()!==''
  return {enabled:!!enabled,lowerEnabled:lowerSet,lowerThresholdJpy:lowerSet?Number(lower):0,
   upperEnabled:upperSet,upperThresholdJpy:upperSet?Number(upper):0,
-  cycleStartMonth:Number(month),cycleStartDay:Number(day)}
+  cycleStartMonth:periodType==='yearly'?Number(month):1,cycleStartDay:periodType==='yearly'||periodType==='monthly'?Number(day):1,
+  periodType,startDate:periodType==='custom'?startDate:'',endDate:periodType==='custom'?endDate:'',ruleName,paymentNote,extraRules}
 }
 export const validCreditCardAlertDay=value=>typeof value==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(value)&&
  Number(value.slice(0,4))>=1&&Number(value.slice(0,4))<=9998&&

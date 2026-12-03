@@ -287,7 +287,7 @@ function editor(initial={}){
  const api=new Function('props','computed','ref','defineEmits','creditCardAlertDefaults','creditCardAlertDraft',
   'validCreditCardAlertSettings','sameCreditCardAlertSettings','validCreditCardAlertAnchor','validPaymentSourceName','cardRuleRows','canAddCardAlertRule','sortCardRuleRows',
   body+'\n'+save+`\nresetDraft();return {save,alertEnabled,lowerThreshold,upperThreshold,dirty,alertValid,name,
-   alertDraft,alertDirty,sourceType,statGroup,periodType,startDate,endDate,extraRules,addAlertRule};`)(props,f=>({get value(){return f()}}),value=>({value}),()=>()=>{},
+   alertDraft,alertDirty,sourceType,statGroup,periodType,startDate,endDate,extraRules,addAlertRule};`)(props,f=>typeof f==='function'?({get value(){return f()}}):({get value(){return f.get()},set value(value){f.set(value)}}),value=>({value}),()=>()=>{},
   creditCardAlertDefaults,creditCardAlertDraft,validCreditCardAlertSettings,sameCreditCardAlertSettings,
   (month,day)=>!!cardSpendingPeriod('2026-12-02',month,day),validPaymentSourceName,cardRuleRows,canAddCardAlertRule,sortCardRuleRows)
  return {api,records,props}
@@ -432,4 +432,14 @@ test('deleting the primary rule stops only its notifications and preserves extra
  const allDeleted={...deleted,extraRules:[]}
  assert.equal((await f.post(allDeleted,2)).status,200)
  assert.deepEqual((await (await f.snapshot()).json()).items,[])
+})
+
+test('primary and additional alert rules share one editor and one confirmed delete action',()=>{
+ const source=readFileSync(new URL('../src/MobileCardEditorSheet.vue',import.meta.url),'utf8')
+ assert.match(source,/const editingRule=computed\(\(\)=>editingRuleKey\.value==='primary'\?primaryRule\.value:/)
+ assert.match(source,/v-if="editingRuleKey&&editingRule"/)
+ assert.equal((source.match(/@click="deleteEditingRule"/g)||[]).length,1)
+ assert.match(source,/if\(editingRuleKey\.value==='primary'\)primaryRule\.value\.deleted=true/)
+ assert.match(source,/else extraRules\.value=extraRules\.value\.filter\(rule=>rule\.ruleId!==editingRuleKey\.value\)/)
+ assert.doesNotMatch(source,/<article v-for="rule in editingExtra"/)
 })

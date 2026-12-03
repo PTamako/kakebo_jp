@@ -56,7 +56,7 @@ test('native pickers, card selection and user-requested no-zoom policy remain un
 test('teleported card spending rules keep native date pickers inside their own grid columns',()=>{
  const sheet=read('src/MobileCardEditorSheet.vue')
  assert.match(sheet,/<Teleport to="body">/)
- assert.equal([...sheet.split('<style')[0].matchAll(/type="date"/g)].length,4)
+ assert.equal([...sheet.split('<style')[0].matchAll(/type="date"/g)].length,2) // one shared pair of date fields for every rule
  for(const cls of ['card-editor-field','card-spending-alert-settings','card-alert-extra','card-alert-cycle']){
   assert.ok(sheet.includes('.'+cls+'{display:grid;grid-template-columns:minmax(0,1fr);'),cls)
  }

@@ -123,7 +123,7 @@ const ruleKey=async(parent,id)=>{
  const bytes=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(parent+':'+id))
  return [...new Uint8Array(bytes).slice(0,16)].map(n=>n.toString(16).padStart(2,'0')).join('')
 }
-const rulesFor=settings=>[{...settings,ruleId:null},...settings.extraRules]
+const rulesFor=settings=>[...(settings.primaryDeleted?[]:[{...settings,ruleId:null}]),...settings.extraRules]
 async function readPeriodTotals(db,settings,closingDay,ownerProof,day){
  const periods=rulesFor(settings).flatMap(rule=>cardAlertHistoryPeriods(day,rule,closingDay,3)
   .map(period=>({ruleId:rule.ruleId,start:period.start,end:period.end,until:period.end<day?period.end:day})))

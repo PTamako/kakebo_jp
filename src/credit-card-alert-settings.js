@@ -8,12 +8,12 @@ export const MAX_EXTRA_CARD_ALERT_RULES=39
 export const CARD_ALERT_CONFIG_MAX_LENGTH=18000
 export const cardAlertJstDay=()=>new Date(Date.now()+9*3600000).toISOString().slice(0,10)
 export const cardAlertRuleEnded=(rule,day=cardAlertJstDay())=>rule?.periodType==='custom'&&validAlertDate(rule.endDate)&&rule.endDate<day
-export const countLiveCardAlertRules=(value,day=cardAlertJstDay())=>[value,...(Array.isArray(value?.extraRules)?value.extraRules:[])].filter(rule=>!cardAlertRuleEnded(rule,day)).length
+export const countLiveCardAlertRules=(value,day=cardAlertJstDay())=>[...(value?.primaryDeleted?[]:[value]),...(Array.isArray(value?.extraRules)?value.extraRules:[])].filter(rule=>!cardAlertRuleEnded(rule,day)).length
 export const canAddCardAlertRule=(value,day=cardAlertJstDay())=>(value?.extraRules?.length||0)<MAX_EXTRA_CARD_ALERT_RULES&&countLiveCardAlertRules(value,day)<MAX_LIVE_CARD_ALERT_RULES
-export const defaultCardAlertPeriodConfig=()=>({periodType:'yearly',startDate:'',endDate:'',ruleName:'',extraRules:[]})
+export const defaultCardAlertPeriodConfig=()=>({periodType:'yearly',startDate:'',endDate:'',ruleName:'',primaryDeleted:false,extraRules:[]})
 export function cardAlertPeriodConfig(value={}){
  return {periodType:value.periodType??'yearly',startDate:value.startDate??'',endDate:value.endDate??'',
-  ruleName:value.ruleName??'',extraRules:value.extraRules??[]}
+  ruleName:value.ruleName??'',primaryDeleted:value.primaryDeleted===true,extraRules:value.extraRules??[]}
 }
 export function parseCardAlertPeriodConfig(raw){
  if(raw==null)return defaultCardAlertPeriodConfig()
@@ -74,12 +74,12 @@ export const creditCardAlertFields=['enabled','lowerEnabled','lowerThresholdJpy'
  'upperThresholdJpy','cycleStartMonth','cycleStartDay']
 export const sameCreditCardAlertSettings=(a,b)=>!!a&&!!b&&creditCardAlertFields.every(key=>a[key]===b[key])&&
  JSON.stringify(canonicalCardAlertPeriodConfig(a))===JSON.stringify(canonicalCardAlertPeriodConfig(b))
-export function creditCardAlertDraft({enabled,lower,upper,month,day,periodType='yearly',startDate='',endDate='',ruleName='',extraRules=[]}){
+export function creditCardAlertDraft({enabled,lower,upper,month,day,periodType='yearly',startDate='',endDate='',ruleName='',primaryDeleted=false,extraRules=[]}){
  const lowerSet=String(lower).trim()!=='',upperSet=String(upper).trim()!==''
  return {enabled:!!enabled,lowerEnabled:lowerSet,lowerThresholdJpy:lowerSet?Number(lower):0,
   upperEnabled:upperSet,upperThresholdJpy:upperSet?Number(upper):0,
   cycleStartMonth:periodType==='yearly'?Number(month):1,cycleStartDay:periodType==='yearly'||periodType==='monthly'?Number(day):1,
-  periodType,startDate:periodType==='custom'?startDate:'',endDate:periodType==='custom'?endDate:'',ruleName,extraRules}
+  periodType,startDate:periodType==='custom'?startDate:'',endDate:periodType==='custom'?endDate:'',ruleName,primaryDeleted:primaryDeleted===true,extraRules}
 }
 export const validCreditCardAlertDay=value=>typeof value==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(value)&&
  Number(value.slice(0,4))>=1&&Number(value.slice(0,4))<=9998&&

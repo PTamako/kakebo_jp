@@ -1,6 +1,8 @@
 // Owner-only settings and read-only, owner-bound HomeFlow spending projection.
 import {cardSpendingPeriod,creditCardAlertDefaults,validCreditCardAlertDay,
- validCreditCardAlertSettings,sameCreditCardAlertSettings,validPaymentSourceName} from '../../src/credit-card-alert-settings.js'
+ validCreditCardAlertSettings,sameCreditCardAlertSettings,validPaymentSourceName,
+ parseCardAlertPeriodConfig,canonicalCardAlertPeriodConfig} from '../../src/credit-card-alert-settings.js'
+import {cardAlertPeriod,cardAlertSnapshotPeriods,cardAlertHistoryPeriods} from '../../src/card-alert-periods.js'
 export {cardSpendingPeriod,validCreditCardAlertSettings}
 const json=(value,status=200)=>Response.json(value,{status,headers:{'cache-control':'no-store'}})
 const validName=name=>validPaymentSourceName(name)&&
@@ -20,7 +22,8 @@ const cardOwned=`p.source_type='standard' AND COALESCE(p.stat_group,'card')='car
 const fromRow=row=>({name:row.payment_source,alertId:row.alert_id,enabled:!!row.enabled,
  lowerEnabled:!!row.lower_enabled,lowerThresholdJpy:row.lower_threshold_jpy,
  upperEnabled:!!row.upper_enabled,upperThresholdJpy:row.upper_threshold_jpy,
- cycleStartMonth:row.cycle_start_month,cycleStartDay:row.cycle_start_day,version:row.version})
+ cycleStartMonth:row.cycle_start_month,cycleStartDay:row.cycle_start_day,version:row.version,
+ ...parseCardAlertPeriodConfig(row.period_config)})
 export async function readCreditCardAlertSettings(db,name,ownerProof){
  const row=await db.prepare(`SELECT * FROM credit_card_spending_alert_settings
   WHERE payment_source=?1 AND household_id=?2 AND owner_user_id=?3`)
@@ -47,26 +50,31 @@ export async function prepareCreditCardAlertWrite(db,{name,settings,expectedVers
  if(existing&&(existing.household_id!==householdId||existing.owner_user_id!==userId))return fail('alert_owner_conflict',409)
  if((existing?.version||0)!==expectedVersion&&(!existing||!sameCreditCardAlertSettings(fromRow(existing),settings)))
   return fail('alert_version_conflict',409)
+ const config=canonicalCardAlertPeriodConfig(settings)
+ const configText=JSON.stringify(config)===JSON.stringify(canonicalCardAlertPeriodConfig({}))?'{}':JSON.stringify(config)
+ // A stale, pre-period editor must not silently discard newly configured rules.
+ if(existing&&existing.period_config!=='{}'&&!Object.hasOwn(settings,'periodType'))return fail('alert_version_conflict',409)
  const args=[name,householdId,userId,settings.enabled?1:0,settings.lowerEnabled?1:0,settings.lowerThresholdJpy,
-  settings.upperEnabled?1:0,settings.upperThresholdJpy,settings.cycleStartMonth,settings.cycleStartDay,expectedVersion,Date.now()]
+  settings.upperEnabled?1:0,settings.upperThresholdJpy,settings.cycleStartMonth,settings.cycleStartDay,expectedVersion,Date.now(),configText]
  let cardGuard=''
  if(cardExpected){
-  cardGuard=` AND p.source_type=?13 AND COALESCE(p.stat_group,'card')=?14
-   AND p.closing_day IS ?15 AND COALESCE(p.is_archived,0)=?16
-   AND (?17=?1 OR NOT EXISTS(SELECT 1 FROM payment_sources WHERE name=?17))`
+  cardGuard=` AND p.source_type=?14 AND COALESCE(p.stat_group,'card')=?15
+   AND p.closing_day IS ?16 AND COALESCE(p.is_archived,0)=?17
+   AND (?18=?1 OR NOT EXISTS(SELECT 1 FROM payment_sources WHERE name=?18))`
   args.push(cardExpected.sourceType,cardExpected.statGroup,cardExpected.closingDay,cardExpected.isArchived,cardExpected.newName||name)
  }
  const statement=db.prepare(`INSERT INTO credit_card_spending_alert_settings
   (payment_source,household_id,owner_user_id,enabled,lower_enabled,lower_threshold_jpy,
-   upper_enabled,upper_threshold_jpy,cycle_start_month,cycle_start_day,version,updated_at)
+   upper_enabled,upper_threshold_jpy,cycle_start_month,cycle_start_day,version,updated_at,period_config)
   VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,
    CASE WHEN (?11=0 OR EXISTS(SELECT 1 FROM credit_card_spending_alert_settings WHERE payment_source=?1))
     AND EXISTS(SELECT 1 FROM payment_sources p WHERE p.name=?1 AND ${cardOwned}${cardGuard})
-    THEN 1 ELSE 0 END,?12)
+    THEN 1 ELSE 0 END,?12,?13)
   ON CONFLICT(payment_source) DO UPDATE SET
    enabled=excluded.enabled,lower_enabled=excluded.lower_enabled,lower_threshold_jpy=excluded.lower_threshold_jpy,
    upper_enabled=excluded.upper_enabled,upper_threshold_jpy=excluded.upper_threshold_jpy,
    cycle_start_month=excluded.cycle_start_month,cycle_start_day=excluded.cycle_start_day,
+   period_config=excluded.period_config,
    version=CASE WHEN credit_card_spending_alert_settings.version=?11
     AND credit_card_spending_alert_settings.household_id=excluded.household_id
     AND credit_card_spending_alert_settings.owner_user_id=excluded.owner_user_id
@@ -79,7 +87,8 @@ export async function prepareCreditCardAlertWrite(db,{name,settings,expectedVers
    OR credit_card_spending_alert_settings.upper_enabled<>excluded.upper_enabled
    OR credit_card_spending_alert_settings.upper_threshold_jpy<>excluded.upper_threshold_jpy
    OR credit_card_spending_alert_settings.cycle_start_month<>excluded.cycle_start_month
-   OR credit_card_spending_alert_settings.cycle_start_day<>excluded.cycle_start_day`).bind(...args)
+   OR credit_card_spending_alert_settings.cycle_start_day<>excluded.cycle_start_day
+   OR credit_card_spending_alert_settings.period_config<>excluded.period_config`).bind(...args)
  return {statement}
 }
 export async function handleCreditCardAlertSettings(db,request,method,ownerProof){
@@ -88,10 +97,14 @@ export async function handleCreditCardAlertSettings(db,request,method,ownerProof
   const name=(new URL(request.url).searchParams.get('name')||'').trim()
   if(!validName(name))return json({error:invalidName,code:'invalid_card_name'},400)
   if(!await currentOwner(db,ownerProof.householdId,ownerProof.userId))return json({error:'owner_identity_unavailable'},403)
-  const card=await db.prepare(`SELECT p.name FROM payment_sources p WHERE p.name=?1 AND ${cardOwned}`)
+  const card=await db.prepare(`SELECT p.name,p.closing_day FROM payment_sources p WHERE p.name=?1 AND ${cardOwned}`)
    .bind(name,ownerProof.householdId,ownerProof.userId).first()
   if(!card)return json({error:'credit_card_not_owned'},403)
-  return json(await readCreditCardAlertSettings(db,name,ownerProof))
+  const settings=await readCreditCardAlertSettings(db,name,ownerProof)
+  if(!validCreditCardAlertSettings(settings))return json({error:'invalid_alert_settings'},503)
+  const day=new Date(Date.now()+9*3600000).toISOString().slice(0,10)
+  const periodTotals=settings.version?await readPeriodTotals(db,settings,card.closing_day,ownerProof,day):[]
+  return json({...settings,periodTotals})
  }
  if(method!=='POST')return json({error:'method_not_allowed'},405)
  const body=await request.json().catch(()=>null)
@@ -104,47 +117,79 @@ export async function handleCreditCardAlertSettings(db,request,method,ownerProof
  if(!saved.version||!sameCreditCardAlertSettings(saved,body.settings))return json({error:'alert_version_conflict'},409)
  return json({ok:true,version:saved.version,settings:saved})
 }
+// Each rule keeps a stable identity within its card, even if the card is renamed.
+const ruleKey=async(parent,id)=>{
+ if(!id)return parent
+ const bytes=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(parent+':'+id))
+ return [...new Uint8Array(bytes).slice(0,16)].map(n=>n.toString(16).padStart(2,'0')).join('')
+}
+const rulesFor=settings=>[{...settings,ruleId:null},...settings.extraRules]
+async function readPeriodTotals(db,settings,closingDay,ownerProof,day){
+ const periods=rulesFor(settings).flatMap(rule=>cardAlertHistoryPeriods(day,rule,closingDay,3)
+  .map(period=>({ruleId:rule.ruleId,start:period.start,end:period.end,until:period.end<day?period.end:day})))
+ if(!periods.length)return []
+ const rows=(await db.prepare(`SELECT CAST(j.key AS INTEGER) AS idx,COALESCE(SUM(e.amount),0) AS amount
+  FROM json_each(?1) j JOIN credit_card_spending_alert_settings s
+   ON s.payment_source=?4 AND s.version=?5
+  JOIN payment_sources p ON p.name=s.payment_source
+  JOIN homeflow_identity_links l ON l.user_id=s.owner_user_id AND l.household_id=s.household_id
+   AND l.role='owner' AND l.state='active'
+  LEFT JOIN entries e ON e.payment_source=p.name AND e.type='expense' AND e.amount>0
+   AND e.date>=json_extract(j.value,'$.start') AND e.date<=json_extract(j.value,'$.until')
+  WHERE s.household_id=?2 AND s.owner_user_id=?3 AND ${cardOwned}
+  GROUP BY j.key`).bind(JSON.stringify(periods),ownerProof.householdId,ownerProof.userId,settings.name,settings.version).all()).results||[]
+ return rows.map(row=>({ruleId:periods[row.idx].ruleId,start:periods[row.idx].start,end:periods[row.idx].end,
+  amount:Number(row.amount)}))
+}
 export async function privateCreditCardSpendingAlertSnapshot(env,{householdId,ownerUserId,day}){
  if(!env?.DB||!validIdentity(householdId,ownerUserId)||!validCreditCardAlertDay(day))return json({error:'invalid_identity'},400)
  if(env.KAKEIBO_FAMILY_HOUSEHOLD_ID&&env.KAKEIBO_FAMILY_HOUSEHOLD_ID!==householdId)return json({error:'not_authorized'},403)
  const db=env.DB
  if(!await currentOwner(db,householdId,ownerUserId))return json({error:'not_authorized'},403)
- const {results=[]}=await db.prepare(`SELECT s.* FROM credit_card_spending_alert_settings s
+ const {results=[]}=await db.prepare(`SELECT s.*,p.closing_day FROM credit_card_spending_alert_settings s
   JOIN payment_sources p ON p.name=s.payment_source
-  WHERE s.household_id=?2 AND s.owner_user_id=?3 AND s.enabled=1 AND ${cardOwned}
+  WHERE s.household_id=?2 AND s.owner_user_id=?3 AND
+   (s.enabled=1 OR json_array_length(s.period_config,'$.extraRules')>0) AND ${cardOwned}
    ORDER BY s.payment_source LIMIT 101`).bind(null,householdId,ownerUserId).all()
  if(results.length>100)return json({error:'alert_limit'},409)
- // Historical invalid names are isolated: one malformed card must not make
- // HomeFlow reject every valid card. The SQL excludes controls before LIMIT;
- // keep the shared validation here too for imported overlong/blank names.
- const cards=results.filter(row=>validName(row.payment_source))
-  .map(row=>({row,settings:fromRow(row),period:cardSpendingPeriod(day,row.cycle_start_month,row.cycle_start_day)}))
- if(cards.some(({row,settings,period})=>!period||!validCreditCardAlertSettings(settings)||
-   !Number.isSafeInteger(row.version)||row.version<1||!/^[a-f0-9]{32}$/.test(row.alert_id)))return json({error:'invalid_alert_settings'},503)
+ const cards=[]
+ let ruleCount=0
+ for(const row of results.filter(row=>validName(row.payment_source))){
+  let settings
+  try{settings=fromRow(row)}catch{return json({error:'invalid_alert_settings'},503)}
+  if(!validCreditCardAlertSettings(settings)||!Number.isSafeInteger(row.version)||row.version<1||
+   !/^[a-f0-9]{32}$/.test(row.alert_id))return json({error:'invalid_alert_settings'},503)
+  for(const rule of rulesFor(settings)){
+   if(!rule.enabled)continue
+   if(++ruleCount>100)return json({error:'alert_limit'},409)
+   if(!cardAlertPeriod(day,rule,row.closing_day))return json({error:'invalid_alert_settings'},503)
+   const alertId=await ruleKey(row.alert_id,rule.ruleId)
+   for(const period of cardAlertSnapshotPeriods(day,rule,row.closing_day))
+    cards.push({row,rule,period,alertId})
+  }
+ }
  if(!cards.length)return json({ok:true,householdId,ownerUserId,day,items:[]})
- // json_each keeps this at one aggregate statement (four bind parameters),
- // even for 100 different annual boundaries. Recheck identity and version so
- // a concurrent disable cannot return a stale enabled setting.
- const periods=cards.map(({row,period})=>({alertId:row.alert_id,version:row.version,start:period.start}))
- const totals=(await db.prepare(`SELECT s.alert_id,COALESCE(SUM(e.amount),0) AS amount
-  FROM json_each(?1) periods JOIN credit_card_spending_alert_settings s
-   ON s.alert_id=json_extract(periods.value,'$.alertId') AND s.version=json_extract(periods.value,'$.version')
+ const periods=cards.map(({row,period})=>({parentId:row.alert_id,version:row.version,start:period.start,end:period.end}))
+ const totals=(await db.prepare(`SELECT CAST(j.key AS INTEGER) AS idx,COALESCE(SUM(e.amount),0) AS amount
+  FROM json_each(?1) j JOIN credit_card_spending_alert_settings s
+   ON s.alert_id=json_extract(j.value,'$.parentId') AND s.version=json_extract(j.value,'$.version')
   JOIN payment_sources p ON p.name=s.payment_source
   JOIN homeflow_identity_links l ON l.user_id=s.owner_user_id AND l.household_id=s.household_id
    AND l.role='owner' AND l.state='active'
   LEFT JOIN entries e ON e.payment_source=p.name AND e.type='expense' AND e.amount>0
-   AND e.date>=json_extract(periods.value,'$.start') AND e.date<=?4
-  WHERE s.household_id=?2 AND s.owner_user_id=?3 AND s.enabled=1 AND ${cardOwned}
-  GROUP BY s.alert_id`).bind(JSON.stringify(periods),householdId,ownerUserId,day).all()).results||[]
- const amounts=new Map(totals.map(row=>[row.alert_id,Number(row.amount)]))
+   AND e.date>=json_extract(j.value,'$.start') AND e.date<=MIN(?4,json_extract(j.value,'$.end'))
+  WHERE s.household_id=?2 AND s.owner_user_id=?3 AND ${cardOwned}
+  GROUP BY j.key`).bind(JSON.stringify(periods),householdId,ownerUserId,day).all()).results||[]
+ const amounts=new Map(totals.map(row=>[Number(row.idx),Number(row.amount)]))
  const items=[]
- for(const {row,period} of cards){
-  if(!amounts.has(row.alert_id))continue
-  const amount=amounts.get(row.alert_id)
+ for(const [idx,{row,rule,period,alertId}] of cards.entries()){
+  if(!amounts.has(idx))continue
+  const amount=amounts.get(idx)
   if(!Number.isSafeInteger(amount)||amount<0)throw Error('invalid_credit_card_spending_total')
-  items.push({alertId:row.alert_id,name:row.payment_source,version:row.version,amount,
-   periodStart:period.start,periodEnd:period.end,lowerEnabled:!!row.lower_enabled,
-   lowerThresholdJpy:row.lower_threshold_jpy,upperEnabled:!!row.upper_enabled,upperThresholdJpy:row.upper_threshold_jpy})
+  items.push({alertId,name:row.payment_source,version:row.version,amount,
+   ruleName:rule.ruleName,periodType:rule.periodType,
+   periodStart:period.start,periodEnd:period.end,lowerEnabled:rule.lowerEnabled,
+   lowerThresholdJpy:rule.lowerThresholdJpy,upperEnabled:rule.upperEnabled,upperThresholdJpy:rule.upperThresholdJpy})
  }
  return json({ok:true,householdId,ownerUserId,day,items})
 }

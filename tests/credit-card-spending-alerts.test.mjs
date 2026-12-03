@@ -433,3 +433,13 @@ test('deleting the primary rule stops only its notifications and preserves extra
  assert.equal((await f.post(allDeleted,2)).status,200)
  assert.deepEqual((await (await f.snapshot()).json()).items,[])
 })
+
+test('primary and additional alert rules share one editor and one confirmed delete action',()=>{
+ const source=readFileSync(new URL('../src/MobileCardEditorSheet.vue',import.meta.url),'utf8')
+ assert.match(source,/const editingRule=computed\(\(\)=>editingRuleKey\.value==='primary'\?primaryRule\.value:/)
+ assert.match(source,/v-if="editingRuleKey&&editingRule"/)
+ assert.equal((source.match(/@click="deleteEditingRule"/g)||[]).length,1)
+ assert.match(source,/if\(editingRuleKey\.value==='primary'\)primaryRule\.value\.deleted=true/)
+ assert.match(source,/else extraRules\.value=extraRules\.value\.filter\(rule=>rule\.ruleId!==editingRuleKey\.value\)/)
+ assert.doesNotMatch(source,/<article v-for="rule in editingExtra"/)
+})

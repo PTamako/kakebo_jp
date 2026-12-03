@@ -31,6 +31,12 @@ const name=ref(''),sourceType=ref('standard'),statGroup=ref('card'),closingDay=r
 const original=ref(null),sharedUsers=ref([])
 const primaryRule=ref({enabled:false,lower:'100000',upper:'300000',month:10,day:11,periodType:'yearly',startDate:'',endDate:'',ruleName:'',deleted:false})
 const extraRules=ref([])
+const alertEnabled=computed({get:()=>primaryRule.value.enabled,set:value=>primaryRule.value.enabled=value})
+const lowerThreshold=computed({get:()=>primaryRule.value.lower,set:value=>primaryRule.value.lower=value})
+const upperThreshold=computed({get:()=>primaryRule.value.upper,set:value=>primaryRule.value.upper=value})
+const periodType=computed({get:()=>primaryRule.value.periodType,set:value=>primaryRule.value.periodType=value})
+const startDate=computed({get:()=>primaryRule.value.startDate,set:value=>primaryRule.value.startDate=value})
+const endDate=computed({get:()=>primaryRule.value.endDate,set:value=>primaryRule.value.endDate=value})
 const editingRuleKey=ref('')
 const periodOptions=[{value:'monthly',label:'毎月'},{value:'yearly',label:'毎年'},
  {value:'custom',label:'期間指定'},{value:'billing',label:'カード締め日基準'}]

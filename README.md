@@ -56,6 +56,9 @@ npm run dev
 
 A Japan-focused personal finance PWA built with Vue 3 and Cloudflare. It helps track everyday transactions as well as cards, prepaid balances, transfers, recurring expenses, and investment-fund records.
 
+### Backup and restore
+New JSON backups use **v4** and include SHA-256 integrity metadata. Older v1–v3 backups remain readable. Receipt images are stored in private R2 and can be archived together with ledger data in a ZIP. Restore does not silently overwrite existing records; review the import before proceeding.
+
 ### Features
 - Manual entry, text parsing, and OCR for receipts and statements
 - Monthly/yearly reports, category summaries, and calendar views
@@ -96,6 +99,12 @@ Reuse terms have not yet been selected. Do not assume an MIT or other open-sourc
 ## 简体中文
 
 这是一款面向日本生活场景的个人记账 PWA，使用 Vue 3 和 Cloudflare 构建。不仅能管理日常收支，还能管理信用卡、预付卡、电子钱包余额、充值、转账、固定支出和基金持仓记录。
+
+### バックアップ・復元
+新規 JSON バックアップは **v4** 形式で SHA-256 整合性情報を含みます。旧形式 v1〜v3 の読み込みにも対応します。レシート画像は非公開 R2 に保存し、帳簿データと画像をまとめて ZIP で保管できます。復元は既存データを無断で上書きせず、内容を確認してから実行してください。
+
+### 备份与恢复
+新建 JSON 备份采用 **v4** 格式，包含 SHA-256 完整性信息，并兼容读取 v1～v3。收据图片保存在私有 R2 中，可以将账本和图片一起打包为 ZIP。恢复时不会擅自覆盖现有数据，请先核对内容再执行。
 
 ### 主要功能
 - 手动记账、文本解析、收据和账单图片 OCR

@@ -48,7 +48,7 @@ npm run dev
 - 金融機関の認証情報をアプリや公開リポジトリに保存しないでください。
 
 ### ライセンス
-再利用条件は未確定です。LICENSE ファイルが追加されるまでは、MIT 等のオープンソースライセンスが適用されると解釈しないでください。
+本ソフトウェアは MIT License の下で公開されています。詳細はリポジトリの LICENSE を参照してください。第三者の素材・データには別途ライセンスが適用される場合があります。
 
 ---
 
@@ -92,7 +92,7 @@ The current Wrangler configuration contains the author's production D1 identifie
 - Never store financial institution credentials in the app or public repository.
 
 ### License
-Reuse terms have not yet been selected. Do not assume an MIT or other open-source license applies until a LICENSE file is added.
+本ソフトウェアは MIT License の下で公開されています。詳細はリポジトリの LICENSE を参照してください。第三者の素材・データには別途ライセンスが適用される場合があります。
 
 ---
 
@@ -139,8 +139,4 @@ npm run dev
 - 不要在应用或公开仓库中保存金融机构登录凭证。
 
 ### 许可证
-本ソフトウェアは MIT License の下で公開されています。詳細はリポジトリの LICENSE を参照してください。第三者の素材・データには別途ライセンスが適用される場合があります。
-
-This software is released under the MIT License. See LICENSE for details. Third-party assets and datasets may be subject to separate terms.
-
 本项目采用 MIT License，详情请查看仓库中的 LICENSE 文件。第三方素材和数据可能适用独立的授权条件。

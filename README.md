@@ -27,6 +27,17 @@ Vue 3 と Cloudflare を利用した、日本の生活に合わせた家計簿 P
 ### 技術スタック
 Vue 3 / Vite / Cloudflare Pages / D1 / R2 / Cloudflare AI（任意）
 
+
+### AI モデル・OCR エンジン
+- **Cloudflare Workers AI：** `@cf/google/gemma-4-26b-a4b-it`。ユーザーが明示的に実行したレシート・カード明細などの画像 OCR に使用します。
+- **端末内 OCR：** Tesseract.js 7。端末内での文字認識用で、Gemma とは別の処理経路です。
+- Gemma のクラウド推論は任意機能です。画像を送信する前のユーザー操作・確認、回数制限、タイムアウト時の自動再試行なしを前提とします。
+
+### 外部サービス・アプリ連携
+- **HomeFlow SSO：** OAuth 2.0 Authorization Code + PKCE（S256）で中央 HomeFlow のユーザー ID・家庭 ID・role を検証します。Service Binding によるサーバー間通信を使用します。
+- **家計簿の金融データは独立管理：** SSO の本人確認だけで既存の帳簿・資産 API への権限が付与されるわけではありません。現在の SSO 完了応答も `ledger_access: false` を明示しており、金融 API のアクセス制御は別途必要です。
+- 銀行・証券会社のログイン情報を取得する汎用プラグインや自動口座接続機能ではありません。
+
 ### 開発・テスト
 必要環境: Node.js 24.22.3 以上 25 未満
 
@@ -70,6 +81,17 @@ New JSON backups use **v4** and include SHA-256 integrity metadata. Older v1–v
 
 ### Tech stack
 Vue 3, Vite, Cloudflare Pages, D1, R2, and optional Cloudflare AI.
+
+
+### AI models and OCR engines
+- **Cloudflare Workers AI:** `@cf/google/gemma-4-26b-a4b-it` for user-initiated receipt, card-statement, and related image OCR.
+- **On-device OCR:** Tesseract.js 7, running separately on the user's device.
+- Cloud inference is optional and requires an explicit user action/confirmation. The implementation applies usage limits and does not automatically retry ambiguous timeouts.
+
+### External services and app integrations
+- **HomeFlow SSO:** OAuth 2.0 Authorization Code + PKCE (S256) verifies the central HomeFlow user ID, household ID, and role through a server-side Service Binding.
+- **Identity is not ledger authorization:** SSO alone does not grant access to existing ledger or asset APIs. The current SSO completion response explicitly returns `ledger_access: false`; financial API authorization remains a separate control.
+- This is not a generic bank/broker plug-in or an automatic connection to financial institution accounts.
 
 ### Development and tests
 Requirements: Node.js >=24.22.3 and <25.
@@ -117,6 +139,17 @@ The current Wrangler configuration contains the author's production D1 identifie
 
 ### 技术栈
 Vue 3、Vite、Cloudflare Pages、D1、R2，以及可选的 Cloudflare AI。
+
+
+### AI 模型与 OCR 引擎
+- **Cloudflare Workers AI：** `@cf/google/gemma-4-26b-a4b-it`，用于用户主动发起的收据、信用卡账单等图片 OCR。
+- **设备本地 OCR：** Tesseract.js 7，在用户设备上独立运行。
+- 云端推理属于可选功能，需要用户主动操作并确认；系统设有调用次数限制，结果不明确的超时不会自动重试。
+
+### 外部服务与应用联动
+- **HomeFlow 单点登录：** 使用 OAuth 2.0 Authorization Code + PKCE（S256），通过服务端 Service Binding 验证 HomeFlow 的用户 ID、家庭 ID 和角色。
+- **身份验证不等于账本授权：** 仅完成 SSO 并不会自动获得现有账本或资产 API 的访问权限。目前 SSO 完成响应明确返回 `ledger_access: false`，财务 API 仍有独立的权限控制。
+- 这不是通用银行/证券账户插件，也不会自动连接金融机构账户。
 
 ### 开发与测试
 需要 Node.js >=24.22.3 且 <25。

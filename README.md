@@ -25,8 +25,13 @@ Vue 3 と Cloudflare を利用した、日本の生活に合わせた家計簿 P
 - 端末内 OCR と、ユーザーが明示的に有効化した外部 AI OCR
 
 ### 技術スタック
-Vue 3 / Vite / Cloudflare Pages / D1 / R2 / Cloudflare AI（任意）
-
+- **フロントエンド：** Vue 3、JavaScript、Vite、`vite-plugin-pwa`。PWA の manifest / service worker をビルドします。
+- **フロントエンド配信：Cloudflare Pages。** Vite の `dist/` を Pages がホストします。このプロジェクトの通常のフロントエンド配信は Workers Static Assets ではありません。
+- **バックエンド API：Cloudflare Pages Functions。** `functions/api/` の API ハンドラーが Pages のサーバー側ランタイムで実行されます。
+- **追加 Worker：** HomeFlow / 文書助手とのプライベート Service Binding 用ブリッジ Worker、および基準価額などの定期同期用 Cron Worker を別々に運用します。
+- **データ：** Cloudflare D1（家計簿データ）とプライベート R2（レシート画像）。
+- **AI 実行基盤：** Cloudflare Workers AI binding（画像 OCR は下記のモデル欄を参照）。
+- **端末内処理：** Tesseract.js 7 によるブラウザー内 OCR。
 
 ### AI モデル・OCR エンジン
 - **Cloudflare Workers AI：** `@cf/google/gemma-4-26b-a4b-it`。ユーザーが明示的に実行したレシート・カード明細などの画像 OCR に使用します。
@@ -80,8 +85,13 @@ New JSON backups use **v4** and include SHA-256 integrity metadata. Older v1–v
 - On-device OCR and optional external AI OCR with explicit user activation
 
 ### Tech stack
-Vue 3, Vite, Cloudflare Pages, D1, R2, and optional Cloudflare AI.
-
+- **Frontend:** Vue 3, JavaScript, Vite, and `vite-plugin-pwa` for the PWA manifest and service-worker build.
+- **Frontend hosting — Cloudflare Pages:** hosts the Vite `dist/` output. The main frontend hosting path in this project is Cloudflare Pages, **not Workers Static Assets**.
+- **Backend APIs — Cloudflare Pages Functions:** API handlers under `functions/api/` run in the Pages server-side runtime.
+- **Additional Workers:** a private Service-Binding bridge for HomeFlow/document-assistant integration, plus a separate Cron Worker for scheduled NAV and related synchronization.
+- **Data:** Cloudflare D1 for bookkeeping data and private R2 for receipt images.
+- **AI runtime:** Cloudflare Workers AI binding; see the model section below for the specific model.
+- **On-device processing:** Tesseract.js 7 for browser-side OCR.
 
 ### AI models and OCR engines
 - **Cloudflare Workers AI:** `@cf/google/gemma-4-26b-a4b-it` for user-initiated receipt, card-statement, and related image OCR.
@@ -138,8 +148,13 @@ The current Wrangler configuration contains the author's production D1 identifie
 - 本机 OCR，以及用户明确启用后才使用的外部 AI OCR
 
 ### 技术栈
-Vue 3、Vite、Cloudflare Pages、D1、R2，以及可选的 Cloudflare AI。
-
+- **前端：** Vue 3、JavaScript、Vite，以及用于构建 PWA manifest / service worker 的 `vite-plugin-pwa`。
+- **前端托管：Cloudflare Pages。** 托管 Vite 生成的 `dist/`。本项目主要使用 Cloudflare Pages 提供前端页面，**不是 Workers Static Assets**。
+- **后端 API：Cloudflare Pages Functions。** `functions/api/` 下的 API 处理器运行在 Pages 服务端运行环境中。
+- **额外 Workers：** 用于连接 HomeFlow / 文书助手的私有 Service Binding 桥接 Worker，以及负责净值等定时同步的独立 Cron Worker。
+- **数据存储：** Cloudflare D1（家计簿数据）和私有 R2（收据图片）。
+- **AI 运行环境：** Cloudflare Workers AI binding；具体模型见下方模型章节。
+- **设备本地处理：** Tesseract.js 7，在浏览器内执行 OCR。
 
 ### AI 模型与 OCR 引擎
 - **Cloudflare Workers AI：** `@cf/google/gemma-4-26b-a4b-it`，用于用户主动发起的收据、信用卡账单等图片 OCR。

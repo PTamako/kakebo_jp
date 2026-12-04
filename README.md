@@ -1,61 +1,142 @@
-# 家計簿
+# 家計簿 — Personal Finance PWA
 
-Vue 3・Cloudflare Pages・D1 を利用した日本語の家計簿 PWA です。明細・統計・電子マネー残高・SBI 投資信託の保有情報を管理します。
+<p align="center">
+  <strong>日々の支出から、カード・電子マネー・資産の動きまで。</strong><br>
+  <em>A privacy-conscious personal finance tracker for everyday life in Japan.</em>
+</p>
 
-## 主な機能
+<p align="center">
+  <a href="#日本語">日本語</a> · <a href="#english">English</a> · <a href="#简体中文">简体中文</a>
+</p>
 
-- 手入力、テキスト解析、レシート・カード明細の画像読取、店舗・支払方法のルール設定
-- 月次・年次統計、カテゴリ別集計、カレンダー、重複候補の確認
-- クレジットカード・プリペイドカード、チャージ・利用・振替の残高管理
-- 固定費の登録、SBI 投資信託の保有情報・積立予定、基金の基準価額
-- 端末内 OCR と、明示的に有効化した場合の Cloudflare AI 画像認識（利用回数の上限あり）
-- D1で同期する確認履歴・下書き、端末ごとに保持するテーマカラー、非公開R2のレシート画像保存（既存の端末画像は検証後に移行）、JSON バックアップ・復元
+---
 
-アプリ名と画面文言は日本語です。過去の中国語カテゴリ ID は既存記帳データを保護するため維持し、画面表示だけ日本語に変換します。SBIのテスト保有データには架空の数値を使い、実際のスクリーンショットや口座残高をコードへ保存しません。
+## 日本語
 
-## 開発とテスト
+Vue 3 と Cloudflare を利用した、日本の生活に合わせた家計簿 PWA です。日々の明細だけでなく、クレジットカード、プリペイド残高、チャージ・振替、固定費、投資信託の保有情報をまとめて管理できます。
 
-Node.js 22 を利用します。
+### 主な機能
+- 手入力、テキスト解析、レシート・利用明細画像の OCR
+- 月次・年次集計、カテゴリ別統計、カレンダー表示
+- クレジットカード、プリペイドカード、電子マネー残高の管理
+- チャージ、利用、振替、固定費の記録
+- SBI 投資信託の保有情報・積立予定の記録
+- JSON バックアップと復元、レシート画像の ZIP 保管
+- 端末内 OCR と、ユーザーが明示的に有効化した外部 AI OCR
+
+### 技術スタック
+Vue 3 / Vite / Cloudflare Pages / D1 / R2 / Cloudflare AI（任意）
+
+### 開発・テスト
+必要環境: Node.js 24.22.3 以上 25 未満
 
 ```bash
 npm ci
+npm run test:parse
 npm run verify:release
+npm run dev
 ```
 
-`verify:release` は回帰テスト（`node --test scripts/*.test.js`）、本番依存のセキュリティ監査、Vite ビルドを実行します。
+### セルフホストについて
+現在の Wrangler 設定には作者の本番 D1 ID、R2、HomeFlow 連携などが記載されています。**設定を変更せずにデプロイしないでください。** 自分の Cloudflare アカウントで Pages、D1、プライベート R2 を用意し、すべての ID・バケット名・Service Binding・環境変数を自分用に変更してください。HomeFlow 連携を使わない場合は関連バインディングと SSO 機能を無効化してください。既存 D1 に schema.sql を再実行したり、初期化したりしないでください。
 
-ローカル確認：`npm run cf:dev`。PR マージ前には [リリース前チェック](.github/PULL_REQUEST_TEMPLATE.md) に従い、GitHub Actions の Validate と必要な Mobile WebKit Smoke、およびローカルの回帰テストを確認します。Cloudflare Pages と NAV Worker の自動 Preview は無効化済みで、テスト用 D1 も廃止しました。静的ビルド成功だけで、実機 Safari や本番 Cron の稼働まで保証されるわけではありません。
+### データ保護
+- 実際の家計データ、カード番号、口座情報、OCR 原本をテストデータとして公開しないでください。
+- 認証情報と Cloudflare Secret は環境変数・Secret 管理機能に保存してください。
+- バックアップの復元は、必ず独立したテスト用 D1 で検証してください。
+- SBI の記録は家計簿上の管理情報であり、証券会社での約定や入金を保証するものではありません。
+- 金融機関の認証情報をアプリや公開リポジトリに保存しないでください。
 
-## D1 無料枠を守る開発方針
+### ライセンス
+本ソフトウェアは MIT License の下で公開されています。詳細はリポジトリの LICENSE を参照してください。第三者の素材・データには別途ライセンスが適用される場合があります。
 
-新機能は [D1無料枠優先の設計方針](docs/d1-free-tier-policy.md) に従い、`rows_read`・`rows_written` を可能な範囲で減らします。単にSQLをまとめるだけでなく、日付範囲の索引利用、画面内の取得済みデータ再利用、冪等な書き込み、不要なCronアクセス削減を優先します。
+---
 
-## Cloudflare の構成
+## English
 
-- `wrangler.toml`：Pages 用設定。本番 D1 の `DB`、非公開 R2 `RECEIPTS_R2`、必要に応じた `AI` バインディング。Preview の D1/R2 は無効
-- `wrangler.nav.toml`：**既存の1つの Worker** `kakeibo-nav-sync`。日本時間 **00:30 / 19:30** の2回のみ起動し、固定費・SBI資産移動の主処理／補完およびNAV同期を独立して実行。旧09:30 / 23:15トリガーは廃止。新規 Worker は不要
-- NAV 同期の操作・取得可能な基金については [scripts/deploy-nav-worker.md](scripts/deploy-nav-worker.md) を参照
+A Japan-focused personal finance PWA built with Vue 3 and Cloudflare. It helps track everyday transactions as well as cards, prepaid balances, transfers, recurring expenses, and investment-fund records.
 
-新規環境では D1 のスキーマ移行手順を [migrations/README.md](migrations/README.md) で確認してください。**運用中の D1 に `schema.sql` を再実行して初期化しないでください。** マイグレーションは明示的なレビュー後に適用し、通常の API 呼び出しで旧テーブルやテストデータを再作成しません。
+### Backup and restore
+New JSON backups use **v4** and include SHA-256 integrity metadata. Older v1–v3 backups remain readable. Receipt images are stored in private R2 and can be archived together with ledger data in a ZIP. Restore does not silently overwrite existing records; review the import before proceeding.
 
-## プレビュー環境とデータ保護
+### Features
+- Manual entry, text parsing, and OCR for receipts and statements
+- Monthly/yearly reports, category summaries, and calendar views
+- Credit cards, prepaid cards, and e-money balance tracking
+- Top-ups, spending, transfers, and recurring expenses
+- SBI investment-fund holdings and contribution-plan records
+- JSON backup and restore, plus ZIP archive support for receipt images
+- On-device OCR and optional external AI OCR with explicit user activation
 
-2026-11-12 に `kakebo_preview` D1 を廃止し、Cloudflare Pages の自動 Preview デプロイと `kakeibo-nav-sync` の Worker Previews を停止しました。Pages Preview および NAV Worker Preview に D1 をバインドしません。既存プレビューのデータベース API は利用対象外です。
+### Tech stack
+Vue 3, Vite, Cloudflare Pages, D1, R2, and optional Cloudflare AI.
 
-**本番 D1（`kakebo`）をプレビューで共有しないでください。** 将来プレビューを再有効化する場合は、本番と完全に分離された新しいテスト用 D1・認証情報を作成し、環境分離の安全性を検証してから有効化してください。通常の PR 検証は GitHub Actions とローカルテストで行います。
+### Development and tests
+Requirements: Node.js >=24.22.3 and <25.
 
-ログインには `AUTH_TOKEN` を使用します。端末セッションは取り消し可能で有効期限は最大 30 日です。HttpOnly Cookieで継続認証し、JSトークンはメモリのみに保管します（旧Session Storageを起動時に清掃）。アクセストークンを公開リポジトリやログに貼り付けないでください。
+```bash
+npm ci
+npm run test:parse
+npm run verify:release
+npm run dev
+```
 
-## バックアップ・復元
+### Self-hosting
+The current Wrangler configuration contains the author's production D1 identifier, R2 bucket, and HomeFlow integration. **Do not deploy without replacing these settings.** Provision your own Cloudflare Pages project, D1 database, and private R2 bucket. Replace all IDs, bucket names, service bindings, and environment variables. If you do not use HomeFlow, disable its bindings and SSO integration. Never run schema initialization against an existing database.
 
-現在の新規 JSON バックアップは **v4** で、SHA-256 整合性情報を含みます。既存の v1〜v3 も読み取り対象ですが、旧版には現在の保有情報などが含まれない場合があります。**レシート画像は非公開R2へ保存し、自動削除せず、JSON には含めません。**「帳簿＋画像をまとめてZIP保存」で画像を含めて保管し、復元時には ZIP をそのまま選択できます。画像は明細 ID が一致する場合か、取引内容と復元 ID を検証できた場合にのみ非公開R2へ復元され、既存画像は上書きされません。画像が一致しない場合・端末の保存容量が不足する場合は未復元件数が表示されます。
+### Data protection
+- Never publish real household transactions, card/account details, or original OCR documents as test data.
+- Store credentials in environment variables and Cloudflare Secrets.
+- Test backup restoration only against an isolated test database.
+- SBI entries are bookkeeping records and do not confirm brokerage execution or settlement.
+- Never store financial institution credentials in the app or public repository.
 
-復元では既存の明細・カード・SBI 保有データを削除したり上書きしたりせず、追加対象を確認してから重複防止 ID を付与します。大量のデータは **1 回の一括トランザクションではなく、それぞれ原子的な分割バッチ** で処理し、中断時に完了済み件数を示して再試行できます。プリペイド残高を復元する場合、将来日のチャージ・振替は期首残高へ先取りせず、再基準化後に登録して予定日に反映させます。
+### License
+本ソフトウェアは MIT License の下で公開されています。詳細はリポジトリの LICENSE を参照してください。第三者の素材・データには別途ライセンスが適用される場合があります。
 
-重要な変更後は別のバックアップを取り、独立したテスト用 D1 で復元を検証してください。実際の資産残高、SBI の約定・入金、旧端末でまだR2移行が完了していない画像はこのバックアップだけでは検証・再現できません。
+---
 
-## 注意
+## 简体中文
 
-SBI の資産移動反映は家計簿上の記録です。証券口座への着金や買付完了を保証しません。MUFG の対応銘柄は公式 API で NAV を取得し、大和 NASDAQ100（04317188）はアクセス制限により自動取得を停止し手入力を維持します。
+这是一款面向日本生活场景的个人记账 PWA，使用 Vue 3 和 Cloudflare 构建。不仅能管理日常收支，还能管理信用卡、预付卡、电子钱包余额、充值、转账、固定支出和基金持仓记录。
 
-既存の明細・分類ルール・SBI 保有口数・取得金額・評価額を削除、初期化、自動再計算しないでください。
+### バックアップ・復元
+新規 JSON バックアップは **v4** 形式で SHA-256 整合性情報を含みます。旧形式 v1〜v3 の読み込みにも対応します。レシート画像は非公開 R2 に保存し、帳簿データと画像をまとめて ZIP で保管できます。復元は既存データを無断で上書きせず、内容を確認してから実行してください。
+
+### 备份与恢复
+新建 JSON 备份采用 **v4** 格式，包含 SHA-256 完整性信息，并兼容读取 v1～v3。收据图片保存在私有 R2 中，可以将账本和图片一起打包为 ZIP。恢复时不会擅自覆盖现有数据，请先核对内容再执行。
+
+### 主要功能
+- 手动记账、文本解析、收据和账单图片 OCR
+- 月度/年度统计、分类汇总和日历
+- 信用卡、预付卡、电子钱包余额管理
+- 充值、消费、转账和固定支出记录
+- SBI 基金持仓与定投计划记录
+- JSON 备份与恢复、收据图片 ZIP 归档
+- 本机 OCR，以及用户明确启用后才使用的外部 AI OCR
+
+### 技术栈
+Vue 3、Vite、Cloudflare Pages、D1、R2，以及可选的 Cloudflare AI。
+
+### 开发与测试
+需要 Node.js >=24.22.3 且 <25。
+
+```bash
+npm ci
+npm run test:parse
+npm run verify:release
+npm run dev
+```
+
+### 独立部署
+当前 Wrangler 配置包含作者生产 D1 的 ID、R2 Bucket 和 HomeFlow 内部联动。**不能不修改配置就直接部署。** 请使用自己的 Cloudflare 账号创建 Pages、D1 和私有 R2，替换所有数据库 ID、Bucket 名称、Service Binding 和环境变量。不使用 HomeFlow 的话，必须关闭对应绑定和 SSO。不要对已有数据库重新执行 schema 初始化。
+
+### 数据保护
+- 不要把真实家庭账目、卡号、账户信息或 OCR 原件作为测试数据公开。
+- 凭证应保存在环境变量和 Cloudflare Secrets 中。
+- 备份恢复只能在隔离的测试数据库中验证。
+- SBI 记录只是记账信息，不代表证券账户已经成交或到账。
+- 不要在应用或公开仓库中保存金融机构登录凭证。
+
+### 许可证
+本项目采用 MIT License，详情请查看仓库中的 LICENSE 文件。第三方素材和数据可能适用独立的授权条件。

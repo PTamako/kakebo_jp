@@ -16,7 +16,7 @@ test('Workbox uses the external patched matcher through both supported glob entr
  const upstreamRequire=createRequire(adapterRequire.resolve('glob-upstream/package.json'))
  assert.equal(adapterRequire('./package.json').name,'@kakeibo/workbox-glob-raw')
  assert.equal(upstreamRequire('./package.json').version,'14.0.7')
- assert.equal(upstreamRequire('minimatch/package.json').version,'11.0.8')
+ assert.equal(upstreamRequire('minimatch/package.json').version,'11.0.10')
  const rawPath=adapterRequire.resolve('glob-upstream/raw')
  const bundledPath=adapterRequire.resolve('glob-upstream')
  const glob=workboxRequire('glob')
